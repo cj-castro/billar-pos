@@ -18,3 +18,4 @@ test_promo_time_window
 test_promotions
 test_stock_check_threshold
 test_delivery_apps
+test_fixed_costs_settings

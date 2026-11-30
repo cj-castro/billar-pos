@@ -16,6 +16,7 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, ComposedChart,
   ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis,
 } from 'recharts'
+import { Link } from 'react-router-dom'
 import client from '../../api/client'
 import { formatMXN, formatUnitCost } from '../../utils/money'
 import { CostEntry } from '../../components/CostEntry'
@@ -325,120 +326,9 @@ function Resumen({ d, loading, onFix }: { d: any; loading: boolean; onFix?: () =
   )
 }
 
-/* ── Fixed costs editor (batch C) ────────────────────────────────────────── */
-/** Rent, payroll, utilities... Every profit and break-even figure depends on
- *  these, and a new pool hall must enter its own. ADMIN-only, audited. */
-function FixedCostsEditor() {
-  const qc = useQueryClient()
-  const list = useQuery<any>({
-    queryKey: ['an-fixed'],
-    queryFn: () => client.get('/analytics/fixed-costs').then(r => r.data),
-  })
-  const [edit, setEdit] = useState<Record<string, string>>({})
-  const [nuevo, setNuevo] = useState({ concepto: '', categoria: '', mensual: '' })
-  const [err, setErr] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['an-fixed'] })
-    qc.invalidateQueries({ queryKey: ['an-rent'] })
-  }
-  const run = async (fn: () => Promise<any>) => {
-    setBusy(true); setErr(null)
-    try { await fn(); refresh() } catch (e: any) {
-      setErr(e.response?.data?.error || e.response?.data?.message || 'No se pudo guardar')
-    } finally { setBusy(false) }
-  }
-  const save = (c: any) => run(async () => {
-    const pesosVal = parseFloat(edit[c.id])
-    if (!(pesosVal >= 0)) throw { response: { data: { error: 'Monto inválido' } } }
-    await client.put(`/analytics/fixed-costs/${c.id}`, { mensual_cents: Math.round(pesosVal * 100) })
-    setEdit(prev => { const n = { ...prev }; delete n[c.id]; return n })
-  })
-  const remove = (c: any) => {
-    if (!window.confirm(`¿Quitar "${c.concepto}" de los costos fijos?`)) return
-    run(() => client.put(`/analytics/fixed-costs/${c.id}`, { mensual_cents: c.mensual_cents, is_active: false }))
-  }
-  const add = () => run(async () => {
-    const pesosVal = parseFloat(nuevo.mensual)
-    if (!nuevo.concepto.trim() || !(pesosVal >= 0)) throw { response: { data: { error: 'Escribe el concepto y el monto mensual' } } }
-    await client.post('/analytics/fixed-costs', {
-      concepto: nuevo.concepto.trim(), categoria: nuevo.categoria.trim() || undefined,
-      mensual_cents: Math.round(pesosVal * 100),
-    })
-    setNuevo({ concepto: '', categoria: '', mensual: '' })
-  })
-
-  const d = list.data
-  return (
-    <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
-      <div className="p-3 font-bold border-b border-slate-700 flex justify-between">
-        <span>Costos fijos mensuales</span>
-        {d && <span className="font-mono">{formatMXN(d.total_mensual_cents)}/mes</span>}
-      </div>
-      <div className="p-3">
-        <QueryState query={list}>
-          {err && <div className="text-sm text-red-300 mb-2">⚠ {err}</div>}
-          <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-slate-400">
-              <th className="p-2">Concepto</th><th className="p-2">Categoría</th>
-              <th className="p-2 text-right">Mensual</th><th className="p-2 text-right">% del total</th><th />
-            </tr></thead>
-            <tbody>
-              {d?.conceptos.map((c: any) => (
-                <tr key={c.id} className="border-t border-slate-700/60">
-                  <td className="p-2">{c.concepto}</td>
-                  <td className="p-2 text-xs text-slate-400">{c.categoria}</td>
-                  <td className="p-2 text-right">
-                    {edit[c.id] == null ? (
-                      <button onClick={() => setEdit({ ...edit, [c.id]: String(c.mensual_cents / 100) })}
-                        className="font-mono hover:text-sky-300" title="Editar monto">{formatMXN(c.mensual_cents)} ✏️</button>
-                    ) : (
-                      <form className="flex justify-end gap-1" onSubmit={e => { e.preventDefault(); save(c) }}>
-                        <span className="text-slate-500">$</span>
-                        <input type="number" min={0} step={0.01} autoFocus value={edit[c.id]}
-                          onChange={e => setEdit({ ...edit, [c.id]: e.target.value })}
-                          className="w-28 bg-slate-700 border border-slate-600 rounded px-2 py-0.5 font-mono text-right" />
-                        <button disabled={busy} className="text-xs bg-emerald-700 px-2 rounded">OK</button>
-                        <button type="button" onClick={() => setEdit(prev => { const n = { ...prev }; delete n[c.id]; return n })}
-                          className="text-xs text-slate-400">✕</button>
-                      </form>
-                    )}
-                  </td>
-                  <td className="p-2 text-right font-mono text-slate-400">
-                    {d.total_mensual_cents ? (c.mensual_cents / d.total_mensual_cents * 100).toFixed(1) : '0'}%</td>
-                  <td className="p-2 text-right">
-                    <button onClick={() => remove(c)} disabled={busy} title="Quitar"
-                      className="text-xs text-red-400 hover:text-red-300">Quitar</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <form className="flex flex-wrap gap-2 mt-3 items-center" onSubmit={e => { e.preventDefault(); add() }}>
-            <input value={nuevo.concepto} onChange={e => setNuevo({ ...nuevo, concepto: e.target.value })}
-              placeholder="Nuevo concepto (p. ej. Renta)"
-              className="flex-1 min-w-[10rem] bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm" />
-            <input value={nuevo.categoria} onChange={e => setNuevo({ ...nuevo, categoria: e.target.value })}
-              placeholder="Categoría" className="w-32 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm" />
-            <span className="text-slate-500">$</span>
-            <input type="number" min={0} step={0.01} value={nuevo.mensual}
-              onChange={e => setNuevo({ ...nuevo, mensual: e.target.value })} placeholder="por mes"
-              className="w-28 bg-slate-700 border border-slate-600 rounded px-2 py-1 text-sm font-mono" />
-            <button disabled={busy} className="bg-sky-700 hover:bg-sky-600 px-3 py-1 rounded text-sm font-semibold disabled:opacity-50">
-              Agregar</button>
-          </form>
-          <p className="text-xs text-slate-500 mt-2">
-            Los cambios aplican a todo el historial (aún no hay fechas de vigencia por concepto).
-          </p>
-        </QueryState>
-      </div>
-    </div>
-  )
-}
-
 /* ── Rentabilidad (net profit vs fixed costs) ────────────────────────────── */
 function Rentabilidad({ d, loading, onFix }: { d: any; loading: boolean; onFix?: () => void }) {
+  const { t } = useTranslation()
   if (loading) return <Empty>Cargando…</Empty>
   if (!d) return <Empty>Sin datos.</Empty>
   const r = d.resultado, cf = d.costos_fijos, eq = d.equilibrio, rg = d.rango
@@ -460,6 +350,13 @@ function Rentabilidad({ d, loading, onFix }: { d: any; loading: boolean; onFix?:
 
   return (
     <div className="space-y-4">
+      {cf.mensual_cents === 0 && (
+        <div className="bg-amber-950/40 border border-amber-700 text-amber-100 rounded-xl p-4 text-sm">
+          {t('fixedCosts.banner')}{' '}
+          <Link to="/manager/settings#costos-fijos" className="text-sky-300 font-semibold whitespace-nowrap">
+            {t('fixedCosts.goToSettings')}</Link>
+        </div>
+      )}
       {unreliable && (
         <div className="bg-amber-950/40 border border-amber-700 text-amber-100 rounded-xl p-4">
           <div className="font-bold mb-1">Aún no se puede calcular tu utilidad real</div>
@@ -546,7 +443,10 @@ function Rentabilidad({ d, loading, onFix }: { d: any; loading: boolean; onFix?:
         </ComposedChart>
       </ChartFrame>
 
-      <FixedCostsEditor />
+      {cf.mensual_cents > 0 && (
+        <Link to="/manager/settings#costos-fijos" className="block text-sm text-sky-400 hover:text-sky-300">
+          {t('fixedCosts.editInSettings')}</Link>
+      )}
     </div>
   )
 }
@@ -562,9 +462,10 @@ function Billar({ d, loading }: { d: any; loading: boolean }) {
       <div className="bg-violet-950/40 border border-violet-700 text-violet-100 rounded-xl p-4">
         <div className="font-bold mb-1">🎱 El billar es la venta más limpia del negocio</div>
         <div className="text-sm">
-          {d.nota} En este periodo generó <b>{formatMXN(r.ingreso_total_cents)}</b>, que cubre por
+          {d.nota} En este periodo generó <b>{formatMXN(r.ingreso_total_cents)}</b>
+          {r.cubre_costos_fijos_pct != null ? (<>, que cubre por
           sí solo el <b>{r.cubre_costos_fijos_pct}%</b> de los{' '}
-          {formatMXN(r.costos_fijos_periodo_cents)} de costos fijos.
+          {formatMXN(r.costos_fijos_periodo_cents)} de costos fijos.</>) : '.'}
         </div>
       </div>
 
