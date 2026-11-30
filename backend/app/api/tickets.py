@@ -212,11 +212,17 @@ def open_ticket():
     resource_id = data.get('resource_id')
     ticket_type = data.get('ticket_type', 'TABLE')  # TABLE, EXPRESS, DELIVERY
     rappi_order_id = (data.get('rappi_order_id') or '').strip() or None
+    delivery_app = None
 
     if ticket_type not in ('TABLE', 'EXPRESS', 'DELIVERY'):
         return jsonify({'error': 'INVALID_TICKET_TYPE'}), 422
+    if ticket_type == 'DELIVERY':
+        # Mobile sends no delivery_app: that means Rappi.
+        delivery_app = str(data.get('delivery_app') or 'RAPPI').strip().upper()
+        if delivery_app not in ('RAPPI', 'UBER_EATS'):
+            return jsonify({'error': 'INVALID_DELIVERY_APP'}), 422
     if ticket_type == 'DELIVERY' and not rappi_order_id:
-        return jsonify({'error': 'RAPPI_ID_REQUIRED', 'message': 'Rappi order ID is required for delivery tickets'}), 422
+        return jsonify({'error': 'RAPPI_ID_REQUIRED', 'message': 'El número de orden es requerido'}), 422
 
     # Block ticket creation if bar has never been opened today (no open cash session)
     open_session = CashSession.query.filter_by(status='OPEN').first()
@@ -229,12 +235,14 @@ def open_ticket():
             resource_id=None,
             ticket_type=ticket_type,
             rappi_order_id=rappi_order_id,
+            delivery_app=delivery_app,
             opened_by=user_id,
             customer_name=data.get('customer_name', '').strip() or None,
         )
         db.session.add(ticket)
         audit_svc.log(user_id, 'TICKET_OPEN', 'ticket', ticket.id,
-                      after={'ticket_type': ticket_type, 'rappi_order_id': rappi_order_id})
+                      after={'ticket_type': ticket_type, 'rappi_order_id': rappi_order_id,
+                             'delivery_app': delivery_app})
         db.session.commit()
         return jsonify(ticket.to_dict()), 201
 
@@ -1039,8 +1047,17 @@ def close_ticket(ticket_id):
         # What the client was shown as the total when it quoted the tender.
         expected_total_cents = _money(data.get('expected_total_cents'),
                                       'expected_total_cents')
+        # What the delivery app's own ticket printed. Optional: mobile omits it.
+        app_total_cents = _money(data.get('app_total_cents'), 'app_total_cents')
     except _MoneyError as exc:
         return jsonify({'error': 'INVALID_AMOUNT', 'message': str(exc)}), 422
+    if app_total_cents is not None:
+        if payment_type != 'EXTERNAL':
+            return jsonify({'error': 'APP_TOTAL_DELIVERY_ONLY',
+                            'message': 'El total de la app solo aplica a pedidos de app.'}), 422
+        if app_total_cents <= 0:
+            return jsonify({'error': 'INVALID_AMOUNT',
+                            'message': 'app_total_cents must be greater than zero'}), 422
 
     # A SPLIT tip must account for exactly the tip that was taken, otherwise
     # _build_summary splits it across cash/card using numbers that don't add up.
@@ -1154,6 +1171,8 @@ def close_ticket(ticket_id):
                 resource.is_active = False
 
     ticket.payment_type = payment_type
+    if app_total_cents is not None:
+        ticket.app_total_cents = app_total_cents
     ticket.tendered_cents = tendered_cents
     ticket.tip_cents = tip_cents
     ticket.tip_source = tip_source or ('SPLIT' if payment_type_2 else payment_type)
@@ -1445,6 +1464,7 @@ def void_timer(ticket_id):
 _EDITABLE_PAYMENT_FIELDS = {
     'payment_type', 'tendered_cents', 'tip_cents', 'tip_source',
     'tip_cash_cents', 'tip_card_cents', 'payment_type_2', 'tendered_cents_2',
+    'app_total_cents',
 }
 
 
@@ -1453,7 +1473,8 @@ _EDITABLE_PAYMENT_FIELDS = {
 @limiter.limit("5 per minute")
 def edit_payment(ticket_id):
     """Edit payment fields on a CLOSED ticket. Manager/admin only, PIN-gated.
-    Logs every change to audit_log; sets edited_after_close=True. Does NOT
+    Logs every change to audit_log; sets edited_after_close=True unless the
+    only change is app_total_cents (delivery app's ticket total). Does NOT
     allow editing of items, total_cents, discounts, or pool time — those
     require the full reopen flow because they affect kitchen / inventory /
     invariants on the bill total."""
@@ -1499,6 +1520,17 @@ def edit_payment(ticket_id):
             return jsonify({'error': 'INVALID_PAYMENT_TYPE_2'}), 422
         if field == 'tip_source' and new_val not in (None, '', 'CASH', 'CARD', 'SPLIT'):
             return jsonify({'error': 'INVALID_TIP_SOURCE'}), 422
+        if field == 'app_total_cents':
+            if ticket.ticket_type != 'DELIVERY':
+                return jsonify({'error': 'APP_TOTAL_DELIVERY_ONLY'}), 422
+            if new_val is not None:
+                try:
+                    new_val = _money(new_val, 'app_total_cents')
+                except _MoneyError as exc:
+                    return jsonify({'error': 'INVALID_AMOUNT', 'message': str(exc)}), 422
+                if not new_val:
+                    return jsonify({'error': 'INVALID_AMOUNT',
+                                    'message': 'app_total_cents must be greater than zero'}), 422
         # Normalize empty strings to None for nullable fields
         if new_val == '' and field in ('payment_type_2', 'tip_source'):
             new_val = None
@@ -1510,7 +1542,11 @@ def edit_payment(ticket_id):
         return jsonify({'error': 'NO_CHANGES',
                         'message': 'No se enviaron cambios.'}), 422
 
-    ticket.edited_after_close = True
+    # Filling in or fixing only the delivery app's ticket total is bookkeeping,
+    # not a payment change: it is audited below, but it does not put the ticket
+    # in the owner's "edited after close" list (CJ, 2026-11-30).
+    if set(after) != {'app_total_cents'}:
+        ticket.edited_after_close = True
     ticket.version += 1
 
     audit_svc.log(user_id, 'TICKET_EDIT_PAYMENT', 'ticket', ticket_id,
@@ -1578,6 +1614,7 @@ def reopen_ticket(ticket_id):
         'tip_source': ticket.tip_source,
         'tip_cash_cents': ticket.tip_cash_cents,
         'tip_card_cents': ticket.tip_card_cents,
+        'app_total_cents': ticket.app_total_cents,
         'total_cents': ticket.total_cents,
         'closed_at': ticket.closed_at.isoformat() if ticket.closed_at else None,
         'closed_by': ticket.closed_by,
@@ -1617,6 +1654,7 @@ def reopen_ticket(ticket_id):
     ticket.payment_type = None
     ticket.tendered_cents = None
     ticket.tip_cents = 0
+    ticket.app_total_cents = None
     ticket.version += 1
 
     if resource is not None:

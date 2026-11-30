@@ -591,6 +591,27 @@ def cash_flow():
                  WHERE fecha_mx BETWEEN :f AND :t)      AS ventas_cents
     """), params).mappings().first()
 
+    # Delivery orders per app: what the POS charged vs the total printed on the
+    # app's ticket. The difference only compares orders that HAVE an app total, so
+    # a missing total never shows up as a large negative.
+    por_app = db.session.execute(text("""
+        SELECT COALESCE(t.delivery_app, 'RAPPI')                         AS app,
+               COUNT(*)                                                  AS pedidos,
+               COALESCE(SUM(v.total_cents), 0)                           AS ventas_menu_cents,
+               COALESCE(SUM(t.app_total_cents), 0)                       AS total_app_cents,
+               COUNT(*) FILTER (WHERE t.app_total_cents IS NOT NULL)     AS pedidos_con_total,
+               COALESCE(SUM(t.app_total_cents - v.total_cents)
+                        FILTER (WHERE t.app_total_cents IS NOT NULL), 0) AS diferencia_cents,
+               COUNT(*) FILTER (WHERE t.app_total_cents IS NULL)         AS pedidos_sin_total
+        FROM v_bola8_tickets_cerrados v
+        JOIN tickets t ON t.id = v.ticket_id
+        WHERE v.ticket_type = 'DELIVERY'
+          AND v.status = 'CLOSED'
+          AND v.fecha_mx BETWEEN :f AND :t
+        GROUP BY COALESCE(t.delivery_app, 'RAPPI')
+        ORDER BY CASE COALESCE(t.delivery_app, 'RAPPI') WHEN 'RAPPI' THEN 0 ELSE 1 END
+    """), params).mappings().all()
+
     total_dif = sum(_cents(s['diferencia_mxn']) for s in sesiones
                     if s['diferencia_mxn'] is not None)
     faltantes = [s for s in sesiones
@@ -651,6 +672,15 @@ def cash_flow():
             'monto_cents': int(r['monto_cents']),
             'propina_cents': int(r['propina_cents']),
         } for r in mezcla_diaria],
+        'por_app': [{
+            'app': r['app'],
+            'pedidos': int(r['pedidos']),
+            'ventas_menu_cents': int(r['ventas_menu_cents']),
+            'total_app_cents': int(r['total_app_cents']),
+            'pedidos_con_total': int(r['pedidos_con_total']),
+            'diferencia_cents': int(r['diferencia_cents']),
+            'pedidos_sin_total': int(r['pedidos_sin_total']),
+        } for r in por_app],
     })
 
 

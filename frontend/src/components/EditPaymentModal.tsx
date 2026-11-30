@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
 import client from '../api/client'
 import toast from 'react-hot-toast'
+import { useTranslation } from 'react-i18next'
 import { useEscKey } from '../hooks/useEscKey'
+import { PesoInput } from './PesoInput'
 
 interface Props {
   ticket: any
@@ -13,6 +15,7 @@ const pesos = (cents: number) => ((cents ?? 0) / 100).toFixed(2)
 const toCents = (pesoStr: string) => Math.round(parseFloat(pesoStr || '0') * 100)
 
 export default function EditPaymentModal({ ticket, onClose, onSaved }: Props) {
+  const { t } = useTranslation()
   useEscKey(onClose)
 
   useEffect(() => {
@@ -40,6 +43,10 @@ export default function EditPaymentModal({ ticket, onClose, onSaved }: Props) {
   )
   const [tipCash, setTipCash] = useState(pesos(ticket.tip_cash_cents))
   const [tipCard, setTipCard] = useState(pesos(ticket.tip_card_cents))
+
+  // App total (delivery orders only); 0 = empty
+  const isDelivery = ticket.ticket_type === 'DELIVERY'
+  const [appTotal, setAppTotal] = useState<number>(ticket.app_total_cents ?? 0)
 
   // History
   const [showHistory, setShowHistory] = useState(false)
@@ -108,6 +115,10 @@ export default function EditPaymentModal({ ticket, onClose, onSaved }: Props) {
       if (ticket.tip_card_cents) body.tip_card_cents = null
     }
 
+    if (isDelivery && appTotal !== (ticket.app_total_cents ?? 0)) {
+      body.app_total_cents = appTotal > 0 ? appTotal : null
+    }
+
     if (Object.keys(body).length <= 2) {
       return setError('No hay cambios que guardar')
     }
@@ -162,6 +173,19 @@ export default function EditPaymentModal({ ticket, onClose, onSaved }: Props) {
               placeholder="••••"
             />
           </div>
+
+          {/* APP TOTAL (delivery) */}
+          {isDelivery && (
+            <div className="border-t border-slate-700 pt-4">
+              <label className="text-sm font-bold text-slate-200 block mb-1">
+                🛵 {t('delivery.appTotal')}
+              </label>
+              <PesoInput cents={appTotal} onChange={setAppTotal} />
+              <p className="text-xs text-slate-500 mt-1">
+                {t('delivery.appTotalHelp', { app: t('delivery.appName.' + (ticket.delivery_app || 'RAPPI')) })}
+              </p>
+            </div>
+          )}
 
           {/* PAYMENT */}
           <div className="border-t border-slate-700 pt-4">
