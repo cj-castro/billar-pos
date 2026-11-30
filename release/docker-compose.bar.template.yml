@@ -181,10 +181,11 @@ services:
   # backup, rehearsal on a scratch copy, switch, health check, automatic
   # rollback, Slack message. Code: updater/ in the repo.
   # The ONLY service with the Docker socket. BAR_HOST_DIR (required, in .env) is
-  # the Windows path of the billiards folder, e.g. C:\Users\<user>\billiards:
-  # compose runs inside this container, so a relative path would resolve inside
-  # the container instead of on the PC. /bar holds this file, .env, backups/
-  # and updater/ (state and log).
+  # the billiards folder as the Docker ENGINE sees it, e.g. on Rancher Desktop
+  # /mnt/c/Users/<user>/Desktop/POS/billiards. Not C:\...: compose runs inside
+  # this Linux container, where a drive-letter path is an "invalid volume
+  # specification"; and not relative, which would resolve inside the container.
+  # /bar holds this file, .env, backups/ and updater/ (state and log).
   updater:
     image: {{REGISTRY}}/billar-pos-updater:{{SHA}}
     restart: unless-stopped

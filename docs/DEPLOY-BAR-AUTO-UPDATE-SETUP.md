@@ -2,6 +2,9 @@
 
 Bola 8 · La Calma · `C:\Users\bola8lacalma\Desktop\POS\billiards`
 
+**Done at Bola 8 on 2026-11-28.** The bar PC runs **Rancher Desktop** (not
+Docker Desktop). This guide now gives the steps as they worked there.
+
 You do this **once**. After it, the POS installs the versions you approve by
 itself at 03:00. You no longer copy a zip or build on the PC.
 
@@ -30,7 +33,7 @@ one Spanish message in Slack for each install, block or failure.
 
 ---
 
-## Five traps, read before you start
+## Seven traps, read before you start
 
 **1. Do not rename the folder.** Compose names the data volume after the project.
 The new compose file sets `name: billiards`, so the volume stays
@@ -50,6 +53,16 @@ Write `GHCR_USER=cj-castro`, not `GHCR_USER="cj-castro"`.
 
 **5. Never paste a token or a webhook URL into chat, a ticket or a file you
 share.** Keep them only in `.env` on the PC and in GitHub secrets.
+
+**6. `BAR_HOST_DIR` must be the folder path as the Docker engine sees it, not
+`C:\...`.** The updater runs `docker compose` inside a Linux container. There a
+`C:\...` path fails with `invalid volume specification`. Step B4 says which
+path to use.
+
+**7. Turn off the old startup task.** Older install scripts registered the
+Windows task `BilliardBarPOS-Start`. At every sign-in it runs
+`docker compose up -d --remove-orphans` with the OLD `docker-compose.yml`: it
+would bring back the old stack and delete the updater. Step B10 turns it off.
 
 ---
 
@@ -189,16 +202,22 @@ docker compose exec postgres psql -U billiard -d billiardbar -tA -c "SELECT coun
 
 Both must print `0`.
 
-### B3. Zip the whole folder (this is your way back)
+### B3. Copy the whole folder (this is your way back)
+
+Do not use `Compress-Archive`: it stops at `scripts\print_agent\print_agent.log`,
+which the running receipt print agent keeps open. Copy with `robocopy` and leave
+that log out (and `backups`, which this setup does not change and which is
+large):
 
 ```powershell
 cd C:\Users\bola8lacalma\Desktop\POS
-Compress-Archive -Path .\billiards -DestinationPath .\billiards-before-autoupdate.zip
+robocopy .\billiards .\billiards-before-autoupdate /E /XF print_agent.log /XD backups
 cd .\billiards
 ```
 
-Expect a new file `billiards-before-autoupdate.zip` next to the folder. Keep it
-until the new setup has run well for a few weeks.
+Expect a summary table at the end with `ERROR` = `0` (robocopy exit codes 1 to 3
+are normal). Keep the folder `billiards-before-autoupdate` until the new setup
+has run well for a few weeks.
 
 ### B4. Add four lines to `.env`
 
@@ -213,11 +232,27 @@ Add these lines at the end. **No quotes.** Replace the two `<...>` values.
 ```
 GHCR_USER=cj-castro
 GHCR_TOKEN=<the classic token from A4>
-BAR_HOST_DIR=C:\Users\bola8lacalma\Desktop\POS\billiards
+BAR_HOST_DIR=/mnt/c/Users/bola8lacalma/Desktop/POS/billiards
 SLACK_WEBHOOK_URL=<the #bola8-pos-updates webhook from A5>
 ```
 
 Save. Change nothing else in `.env`.
+
+**`BAR_HOST_DIR` depends on the Docker program on the PC.** Check which one runs:
+
+```powershell
+docker info --format '{{.OperatingSystem}}'
+```
+
+| `docker info` says | `BAR_HOST_DIR` |
+|---|---|
+| `Rancher Desktop WSL Distribution` (Bola 8) | `/mnt/c/Users/bola8lacalma/Desktop/POS/billiards` |
+| `Docker Desktop` (not tested at a bar) | `/run/desktop/mnt/host/c/Users/bola8lacalma/Desktop/POS/billiards` |
+
+Use forward slashes, lower-case drive letter, no `C:`. Do not use
+`C:\Users\...`: it works from PowerShell but fails inside the updater (trap 6).
+A path that the engine does not know does not give an error: it mounts an
+**empty** folder. Step B8 catches that.
 
 Check the project name in `.env`:
 
@@ -277,11 +312,9 @@ Select-String -Path .\docker-compose.bar.yml -Pattern '^name:'    # name: billia
 If `docker create` says "not found" or "denied", the approval (A6) did not run
 or the token is wrong. Go back to A4 and A6.
 
-### B7. Check the folder path, then switch
+### B7. Check the file, then switch
 
-The updater container runs compose itself. It must see this folder at `/bar`.
-Docker Desktop on Windows may or may not accept `C:\...` there. Check **before**
-you stop anything.
+Check **before** you stop anything:
 
 ```powershell
 docker compose -f docker-compose.bar.yml config -q
@@ -289,19 +322,7 @@ docker compose -f docker-compose.bar.yml config -q
 
 Expect: no output at all (no error). Always use `-q` here: without it, compose
 prints the whole file with every value from `.env`, including the token and the
-webhook. If compose prints an error about the volume or the path (for example
-"invalid spec" or "too many colons"), use the fallback below. Step B8 checks
-the mount itself, from inside the updater.
-
-**Fallback.** Change the `BAR_HOST_DIR` line in `.env` to the Docker Desktop
-path of the same folder:
-
-```
-BAR_HOST_DIR=/run/desktop/mnt/host/c/Users/bola8lacalma/Desktop/POS/billiards
-```
-
-Run `docker compose -f docker-compose.bar.yml config -q` again. It must print
-nothing.
+webhook. Step B8 checks the folder mount itself, from inside the updater.
 
 Now stop the **old** stack. **Do not use `-v`.** `-v` deletes the data volume.
 
@@ -359,29 +380,46 @@ docker compose -f docker-compose.bar.yml exec updater ls -a /bar
 ```
 
 Expect to see your own files: `.env`, `docker-compose.bar.yml`, `backups`,
-`backend`, `scripts` and so on. If the listing is empty or says "no such file",
-the path in `BAR_HOST_DIR` does not work. Use the fallback in B7. Then run
-`docker compose -f docker-compose.bar.yml up -d` again and check again.
+`scripts` and so on. If the listing is empty, the path in `BAR_HOST_DIR` is not
+one the engine knows. See "Fix `BAR_HOST_DIR`" below.
 
-Now check that `BAR_HOST_DIR` also works for compose and `docker run` started
-**from inside the updater**. That is how the updater restarts itself after an
-install; the check above does not prove it. Replace `<MERGE_SHA>` (from A2):
+Also check which folder the engine really mounted:
 
 ```powershell
-docker compose -f docker-compose.bar.yml exec updater docker compose -p billiards -f /bar/docker-compose.bar.yml --env-file /bar/.env config -q
+docker inspect billiards-updater-1 --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{println}}{{end}}'
+```
+
+Expect a line `/mnt/c/Users/bola8lacalma/Desktop/POS/billiards -> /bar` (on
+Rancher Desktop). That left side is the right value for `BAR_HOST_DIR`.
+
+Now check that the path also works for compose and `docker run` started **from
+inside the updater**. That is how the updater installs and restarts itself; the
+checks above do not prove it. Replace `<MERGE_SHA>` (from A2):
+
+```powershell
+docker compose -f docker-compose.bar.yml exec updater docker compose -p billiards -f /bar/docker-compose.bar.yml --env-file /bar/.env run --rm --no-deps --entrypoint ls updater -a /bar
 docker compose -f docker-compose.bar.yml exec updater sh -c 'docker run --rm --entrypoint ls -v $BAR_HOST_DIR:/x ghcr.io/cj-castro/billar-pos-updater:<MERGE_SHA> -a /x'
 ```
 
-Expect: the first command prints nothing. The second one lists the same files
-as above, and the list must include **`.env`** and **`docker-compose.bar.yml`**.
+Expect: both list the same files as above, and each list includes **`.env`**
+and **`docker-compose.bar.yml`**. The first one starts a throw-away copy of the
+updater with compose, exactly as an install does, and deletes it again.
 (There are no double quotes around `$BAR_HOST_DIR` on purpose: Windows
 PowerShell can drop them on the way to the container. The path has no spaces,
 so they are not needed.)
 
-If the first command prints an error, or the list is empty or misses those two
-files, stop. Change `BAR_HOST_DIR` in `.env` to the `/run/desktop/mnt/host/c/...`
-form (the fallback in B7), run `docker compose -f docker-compose.bar.yml up -d`
-and repeat **all** the checks of this step before you go on.
+Paste each command on its own line. Do not paste explanation text into
+PowerShell with it.
+
+**Fix `BAR_HOST_DIR`.** If a check prints `invalid volume specification`,
+`invalid mode`, `couldn't find env file: /bar/.env`, or an empty list:
+
+1. Stop the updater so it cannot act at 03:00:
+   `docker compose -f docker-compose.bar.yml stop updater`.
+2. Set `BAR_HOST_DIR` in `.env` to the path from the `docker inspect` line
+   above, or from the table in B4.
+3. `docker compose -f docker-compose.bar.yml up -d`, then repeat **all** the
+   checks of this step.
 
 When the updater container starts, it checks the same thing. If it cannot see
 `.env` and `docker-compose.bar.yml` in `/bar`, it posts one Slack message: "El
@@ -456,9 +494,10 @@ docker compose -f docker-compose.bar.yml exec updater python -m updater check
 The updater runs at 03:00 only if Docker is running. After a power cut or a
 Windows update restart, nobody types a password, so check all three:
 
-1. **Docker Desktop starts with Windows.** Open Docker Desktop → Settings →
-   General → tick **Start Docker Desktop when you sign in to your computer**.
-   Apply.
+1. **Docker starts with Windows.** On Rancher Desktop (Bola 8): Preferences →
+   Application → General → tick **Automatically start at login**. On Docker
+   Desktop: Settings → General → tick **Start Docker Desktop when you sign in to
+   your computer**. Apply.
 2. **Windows never sleeps.** Settings → System → Power → Screen and sleep: set
    "When plugged in, put my device to sleep after" to **Never**. Check from
    PowerShell:
@@ -466,7 +505,16 @@ Windows update restart, nobody types a password, so check all three:
    powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE
    ```
    Expect `Current AC Power Setting Index: 0x00000000`.
-3. **The PC signs in alone after a restart.** Docker Desktop starts only after a
+3. **The old startup task is off** (trap 7). In PowerShell as administrator:
+   ```powershell
+   Get-ScheduledTask -TaskName 'BilliardBarPOS*' | Select-Object TaskName, State
+   Disable-ScheduledTask -TaskName 'BilliardBarPOS-Start'
+   ```
+   Run the second line only if the first one lists `BilliardBarPOS-Start`. Also
+   look in Task Scheduler for any other task that runs `start-pos.ps1` or
+   `start.sh` and disable it. Leave `BilliardBarPOS-Backup` on. The containers
+   restart by themselves without these tasks.
+4. **The PC signs in alone after a restart.** Docker starts only after a
    user signs in. If the PC waits at the password screen after a reboot, the POS
    stays down. Set automatic sign-in for the POS user (run `netplwiz`, untick
    "Users must enter a user name and password to use this computer"). If your
@@ -540,7 +588,7 @@ docker compose -f docker-compose.bar.yml exec updater ls -a /bar
 ```
 
 If `.env` and `docker-compose.bar.yml` are not listed, fix `BAR_HOST_DIR` in
-`.env` (try the `/run/desktop/mnt/host/c/...` form from B7), then, from
+`.env` (the table in B4; on Bola 8 it is `/mnt/c/...`), then, from
 PowerShell in the billiards folder:
 
 ```powershell
@@ -622,7 +670,7 @@ way back to how the bar ran before.
 
 ---
 
-## Rollback of this setup (go back to the zip and build)
+## Rollback of this setup (go back to the old folder and build)
 
 Use this if the setup fails and you want the old way back.
 
@@ -631,34 +679,35 @@ cd C:\Users\bola8lacalma\Desktop\POS\billiards
 docker compose -f docker-compose.bar.yml down
 ```
 
-**No `-v`.** The data volume stays. Then start the old stack. The old
-`docker-compose.yml` is still in the folder:
+**No `-v`.** The data volume stays.
+
+At Bola 8 the source code was removed from `billiards` after the setup (see
+"Later"), so the old `docker-compose.yml` there can no longer build. Put the
+copy from B3 back in place of the folder. Keep the `backups` folder: B3 did not
+copy it.
 
 ```powershell
+cd C:\Users\bola8lacalma\Desktop\POS
+Rename-Item .\billiards billiards-broken
+Rename-Item .\billiards-before-autoupdate billiards
+Move-Item .\billiards-broken\backups .\billiards\backups
+Copy-Item .\billiards-broken\.env .\billiards\.env -Force
+cd .\billiards
+docker compose build backend frontend scheduler telegram-bot
 docker compose up -d
 ```
+
+The folder must be named `billiards` again: the name decides the data volume.
+The copied `.env` still has the four updater lines; they do no harm to the old
+stack. Then turn the old startup task back on if you want it
+(`Enable-ScheduledTask -TaskName 'BilliardBarPOS-Start'`).
 
 Expect: the old build-based stack starts on the same volume `billiards_pg_data`
 with the same data. This works if the database was not changed by an update. If
 the updater already installed a version with a **new migration**, the old code
 may be older than the database: in that case restore the pre-update backup first
-(`Restore-Database.ps1`, see above) before `docker compose up -d`.
-
-If the folder itself is damaged, unzip the old copy over it. Close the old
-stack first:
-
-```powershell
-cd C:\Users\bola8lacalma\Desktop\POS
-docker compose -f .\billiards\docker-compose.bar.yml down
-Rename-Item .\billiards billiards-broken
-Expand-Archive .\billiards-before-autoupdate.zip -DestinationPath .
-cd .\billiards
-docker compose up -d
-```
-
-Check that the folder is named `billiards` again. The zip holds the folder
-`billiards`, so the name is right. After the stack is up, check the ticket count
-as in step B8.
+(`Restore-Database.ps1`, see above) before `docker compose up -d`. After the
+stack is up, check the ticket count as in step B8.
 
 To stop the updater alone, without going back:
 `docker compose -f docker-compose.bar.yml stop updater`. The POS keeps running.
@@ -682,14 +731,39 @@ Also: keep the classic token read-only (`read:packages`). It can only download.
 
 ---
 
-## Later (optional)
+## Remove the source code (done at Bola 8 on 2026-11-28)
 
-Remove the source code from the bar PC. The PC does not need `backend\` or
-`frontend\` any more. Keep `.env`, `docker-compose.bar.yml`, `backups\`,
-`updater\`, `scripts\deploy\` (the restore and backup scripts) and
-**`docker-compose.yml`**. `Backup-Database.ps1` and `Restore-Database.ps1`
-refuse to run when `docker-compose.yml` is not in the folder (they use it to
-find the Postgres container and to stop the apps). Without `backend\` and
-`frontend\` the old file can no longer build, so the way back in "Rollback of
-this setup" is then the old zip. Do this only after some weeks of good nightly
-updates, and keep the old zip.
+The PC does not need the code any more. Delete:
+
+```powershell
+cd C:\Users\bola8lacalma\Desktop\POS\billiards
+Remove-Item -Recurse -Force .\.github, .\backend, .\backup, .\docs, .\frontend, .\mobile, .\telegram-bot
+Remove-Item -Force .\.gitattributes, .\.gitignore, .\CLAUDE.md, .\package-lock.json, .\README.md
+```
+
+`backup` (singular) is the source of the backup image. Do not confuse it with
+`backups` (plural), the database dumps.
+
+**Keep:**
+
+| Keep | Why |
+|---|---|
+| `.env`, `docker-compose.bar.yml`, `docker-compose.bar.yml.previous` | The running setup and the one before it. |
+| `backups\` | Database dumps, including every pre-update backup. |
+| `updater\` | The updater's state and log. |
+| `scripts\` (all of it) | The receipt print agent runs from `scripts\print_agent` (NSSM service). `scripts\deploy\` has the backup and restore scripts. |
+| `docker-compose.yml` | `Backup-Database.ps1` and `Restore-Database.ps1` refuse to run without it (they use it to find Postgres and stop the apps). |
+| Files that exist only on the bar PC (`env`, `.env.bak-*`, `.env.example`, `POS_ACCESS_INFO.txt`, `RECOVERY.md`) | Not from the repo; small; may hold old settings. |
+
+Then delete the images that the PC built from the code. Otherwise a plain
+`docker compose up -d` (without `-f docker-compose.bar.yml`) would start them
+over the new stack; without them it only fails.
+
+```powershell
+docker image ls
+docker image rm billiards-backend:latest billiards-frontend:latest billiards-scheduler:latest billiards-telegram-bot:latest
+```
+
+Also remove any other `billiards-backup:...` tag that `docker image ls` lists.
+Do not touch `ghcr.io/cj-castro/...`, `postgres:...` or `rancher/...` images.
+Docker refuses to delete an image that a container uses.
