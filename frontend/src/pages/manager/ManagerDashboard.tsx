@@ -240,6 +240,15 @@ export default function ManagerDashboard() {
                     <div className="text-xs text-sky-400 mt-2">Capturar →</div>
                   </Link>
                 )}
+                {p.costos_fijos_pendientes && (
+                  <Link to="/manager/settings#costos-fijos"
+                    className="bg-amber-950/40 rounded-xl p-4 border border-amber-700 hover:border-amber-500 block">
+                    <div className="text-xs text-amber-300 mb-2">🏠 {t('fixedCosts.title')}</div>
+                    <div className="text-sm font-semibold">{t('fixedCosts.pending')}</div>
+                    <div className="text-xs text-slate-300 mt-1">{t('fixedCosts.pendingHelp')}</div>
+                    <div className="text-xs text-sky-400 mt-2">{t('fixedCosts.goToSettings')}</div>
+                  </Link>
+                )}
               </div>
             </Section>
           </>)}

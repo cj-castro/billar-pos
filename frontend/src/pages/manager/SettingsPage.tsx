@@ -7,6 +7,9 @@ import client from '../../api/client'
 import toast from 'react-hot-toast'
 import { VenueSettings } from '../../components/VenueSettings'
 import { OwnerLimits } from '../../components/OwnerLimits'
+import { FixedCostsSettings } from '../../components/FixedCostsSettings'
+import { useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useAuthStore } from '../../stores/authStore'
 
 export default function SettingsPage() {
@@ -14,6 +17,13 @@ export default function SettingsPage() {
   const { lang, setLanguage } = useLanguage()
   const qc = useQueryClient()
   const isAdmin = useAuthStore(s => s.user)?.role === 'ADMIN'
+  const { hash } = useLocation()
+  // Inicio and Rentabilidad link to #costos-fijos: jump to it once it is on the page.
+  useEffect(() => {
+    if (hash !== '#costos-fijos') return
+    const timer = setTimeout(() => document.getElementById('costos-fijos')?.scrollIntoView({ behavior: 'smooth' }), 300)
+    return () => clearTimeout(timer)
+  }, [hash])
 
   const handleChange = (newLang: 'es' | 'en') => {
     setLanguage(newLang)
@@ -60,6 +70,7 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-bold mb-6">⚙️ {t('settings.title')}</h1>
         {isAdmin && <VenueSettings />}
         {isAdmin && <OwnerLimits />}
+        {isAdmin && <FixedCostsSettings />}
 
         <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 mb-4">
           <div className="font-semibold mb-4">🌐 {t('settings.language')}</div>

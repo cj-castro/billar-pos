@@ -762,9 +762,10 @@ def create_app(config_class=Config):
         # Until now the platform could only report GROSS profit. These are the
         # monthly costs that exist whether or not a single ticket is sold, so
         # they are what turns gross profit into net profit and makes a
-        # break-even point computable. Amounts are editable from Analítica →
-        # Rentabilidad; the seed only runs when the table is empty, so operator
-        # edits are never overwritten by a later init-db.
+        # break-even point computable. The owner enters them in Configuración →
+        # Costos fijos mensuales. A new install starts with NONE (it used to be
+        # seeded with Bola 8's own rent and payroll); until one is entered the
+        # owner's Inicio and Analítica → Rentabilidad show a reminder.
         run("""
             CREATE TABLE IF NOT EXISTS fixed_costs (
                 id          VARCHAR(36) PRIMARY KEY,
@@ -776,30 +777,7 @@ def create_app(config_class=Config):
                 updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
             )
         """, 'step25_table')
-
-        _seeded = db.session.execute(text("SELECT COUNT(*) FROM fixed_costs")).scalar()
-        if not _seeded:
-            import uuid as _uuid
-            for _concepto, _cat, _pesos in [
-                ('Alquiler de Local',   'INSTALACIONES', 50000),
-                ('Personal / Empleados', 'NOMINA',       33000),
-                ('Servicio Agua',       'SERVICIOS',         0),
-                ('Servicio Luz',        'SERVICIOS',     14000),
-                ('Impuestos',           'IMPUESTOS',     20000),
-                ('Impuestos Estatales', 'IMPUESTOS',     14000),
-                ('Municipio',           'IMPUESTOS',      4000),
-                ('Internet',            'SERVICIOS',       800),
-            ]:
-                db.session.execute(text("""
-                    INSERT INTO fixed_costs (id, concepto, categoria, monto_cents)
-                    VALUES (:i, :c, :g, :m)
-                    ON CONFLICT (concepto) DO NOTHING
-                """), {'i': str(_uuid.uuid4()), 'c': _concepto,
-                       'g': _cat, 'm': _pesos * 100})
-            db.session.commit()
-            print("STEP 25: fixed_costs seeded (8 conceptos, $135,800.00/mes)")
-        else:
-            print(f"STEP 25: fixed_costs already populated ({_seeded} conceptos), seed skipped")
+        print("STEP 25: fixed_costs table ready")
 
         # ── STEP 26: Analytics layer — derived v_bola8_* views + indexes ──────
         # Creates the seven new analytics views (payment breakdown, cash flow,

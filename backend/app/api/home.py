@@ -117,6 +117,11 @@ def _pendientes(is_admin: bool) -> dict:
             FROM v_bola8_cobertura_costo""")
         out['costos_faltantes'] = int(c['faltantes'] or 0)
         out['costos_a_revisar'] = int(c['revisar'] or 0)
+        # Until one active fixed cost above $0 exists, net profit and break-even
+        # are not real: remind the owner to enter them in Configuración.
+        out['costos_fijos_pendientes'] = not _one("""
+            SELECT EXISTS (SELECT 1 FROM fixed_costs
+                           WHERE COALESCE(is_active, TRUE) AND monto_cents > 0) AS e""")['e']
     return out
 
 
