@@ -15,6 +15,8 @@ class Ticket(db.Model):
     closed_at = db.Column(db.DateTime(timezone=True))
     ticket_type = db.Column(db.String(20), default='TABLE', nullable=False)  # TABLE, EXPRESS, DELIVERY
     rappi_order_id = db.Column(db.String(100))   # required when ticket_type=DELIVERY
+    delivery_app = db.Column(db.String(20))      # RAPPI, UBER_EATS (DELIVERY only, 059)
+    app_total_cents = db.Column(db.Integer)      # total on the app's ticket (059)
     payment_type = db.Column(db.String(20))  # CASH, CARD, EXTERNAL
     tendered_cents = db.Column(db.Integer)
     tip_cents = db.Column(db.Integer, default=0)
@@ -99,6 +101,8 @@ class Ticket(db.Model):
             'id': self.id,
             'ticket_type': self.ticket_type or 'TABLE',
             'rappi_order_id': self.rappi_order_id,
+            'delivery_app': self.delivery_app,
+            'app_total_cents': self.app_total_cents,
             'resource_id': self.resource_id,
             'resource_code': self.resource.code if self.resource else None,
             'resource_type': self.resource.type if self.resource else None,

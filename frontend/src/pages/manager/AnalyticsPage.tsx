@@ -11,6 +11,7 @@
  */
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, ComposedChart,
   ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis,
@@ -832,6 +833,7 @@ function Menu({ d, loading, onFix }: { d: any; loading: boolean; onFix?: () => v
 
 /* ── Caja (Cash Flow) ────────────────────────────────────────────────────── */
 function Caja({ d, loading }: { d: any; loading: boolean }) {
+  const { t } = useTranslation()
   if (loading) return <Empty>Cargando…</Empty>
   if (!d) return <Empty>Sin datos.</Empty>
   const r = d.resumen, rec = d.reconciliacion
@@ -907,6 +909,41 @@ function Caja({ d, loading }: { d: any; loading: boolean }) {
           <Bar dataKey="EXTERNAL" name="Externo" stackId="a" fill={C.muted} />
         </BarChart>
       </ChartFrame>
+
+      {(d.por_app ?? []).length > 0 && (
+        <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
+          <div className="p-3 font-bold border-b border-slate-700">{t('delivery.byApp')}</div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-900">
+                <tr className="text-left text-xs text-slate-400">
+                  <th className="p-2">{t('delivery.app')}</th>
+                  <th className="p-2 text-right">{t('delivery.orders')}</th>
+                  <th className="p-2 text-right">{t('delivery.menuSales')}</th>
+                  <th className="p-2 text-right">{t('delivery.appSales')}</th>
+                  <th className="p-2 text-right">{t('delivery.difference')}</th>
+                  <th className="p-2 text-right">{t('delivery.missing')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.por_app.map((a: any) => (
+                  <tr key={a.app} className="border-t border-slate-700">
+                    <td className="p-2 font-semibold">{t('delivery.appName.' + a.app)}</td>
+                    <td className="p-2 text-right font-mono">{a.pedidos}</td>
+                    <td className="p-2 text-right font-mono">{formatMXN(a.ventas_menu_cents)}</td>
+                    <td className="p-2 text-right font-mono">{formatMXN(a.total_app_cents)}</td>
+                    <td className="p-2 text-right font-mono">{formatMXN(a.diferencia_cents)}</td>
+                    <td className={`p-2 text-right font-mono ${a.pedidos_sin_total > 0 ? 'text-amber-300 font-bold bg-amber-900/30' : 'text-slate-500'}`}>
+                      {a.pedidos_sin_total}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="p-3 text-xs text-slate-400 border-t border-slate-700">{t('delivery.byAppNote')}</div>
+        </div>
+      )}
 
       <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
         <div className="p-3 font-bold border-b border-slate-700">

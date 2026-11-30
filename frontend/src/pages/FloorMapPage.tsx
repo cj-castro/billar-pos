@@ -32,6 +32,7 @@ export default function FloorMapPage() {
   const [expressName, setExpressName] = useState('')
   const [creatingExpress, setCreatingExpress] = useState(false)
   const [showRappiModal, setShowRappiModal] = useState(false)
+  const [deliveryApp, setDeliveryApp] = useState<'RAPPI' | 'UBER_EATS'>('RAPPI')
   const [rappiOrderId, setRappiOrderId] = useState('')
   const [rappiName, setRappiName] = useState('')
   const [creatingRappi, setCreatingRappi] = useState(false)
@@ -203,15 +204,18 @@ export default function FloorMapPage() {
   }
 
   // ── Rappi / Delivery Order ─────────────────────────────────────────────────
+  const appLabel = t('delivery.appName.' + deliveryApp)
   const handleOpenRappi = async () => {
+    if (creatingRappi) return
     if (!barOpen) { toast.error('El bar está cerrado'); return }
-    if (!rappiOrderId.trim()) { toast.error('El ID de orden Rappi es requerido'); return }
+    if (!rappiOrderId.trim()) { toast.error(t('delivery.orderNumberRequired')); return }
     setCreatingRappi(true)
     try {
       const res = await client.post('/tickets', {
         ticket_type: 'DELIVERY',
         rappi_order_id: rappiOrderId.trim(),
         customer_name: rappiName.trim() || undefined,
+        delivery_app: deliveryApp,
       })
       setShowRappiModal(false)
       setRappiOrderId('')
@@ -219,7 +223,7 @@ export default function FloorMapPage() {
       qc.invalidateQueries({ queryKey: ['tickets-active-express'] })
       navigate(`/ticket/${res.data.id}`)
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'No se pudo crear la orden Rappi')
+      toast.error(err.response?.data?.message || 'No se pudo crear la orden')
     } finally {
       setCreatingRappi(false)
     }
@@ -339,11 +343,18 @@ export default function FloorMapPage() {
             🍽 Consumo de personal
           </button>
           <button
-            onClick={() => { setRappiOrderId(''); setRappiName(''); setShowRappiModal(true) }}
+            onClick={() => { setDeliveryApp('RAPPI'); setRappiOrderId(''); setRappiName(''); setShowRappiModal(true) }}
             disabled={!barOpen}
             className="flex items-center gap-2 bg-orange-700 hover:bg-orange-600 disabled:opacity-40 px-5 py-3 rounded-xl font-semibold text-sm"
           >
-            🛵 Orden Rappi
+            🛵 {t('delivery.newOrder', { app: t('delivery.appName.RAPPI') })}
+          </button>
+          <button
+            onClick={() => { setDeliveryApp('UBER_EATS'); setRappiOrderId(''); setRappiName(''); setShowRappiModal(true) }}
+            disabled={!barOpen}
+            className="flex items-center gap-2 bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 px-5 py-3 rounded-xl font-semibold text-sm"
+          >
+            🛵 {t('delivery.newOrder', { app: t('delivery.appName.UBER_EATS') })}
           </button>
         </div>
 
@@ -357,37 +368,40 @@ export default function FloorMapPage() {
               </span>
             </h2>
             <div className="flex flex-wrap gap-3">
-              {(activeExpressTickets as any[]).map((t: any) => {
-                const isRappi = t.ticket_type === 'DELIVERY'
-                const isStaff = t.ticket_type === 'STAFF'
-                const elapsed = t.opened_at
-                  ? Math.floor((Date.now() - new Date(t.opened_at).getTime()) / 60000)
+              {(activeExpressTickets as any[]).map((tk: any) => {
+                const isDelivery = tk.ticket_type === 'DELIVERY'
+                const isUber = isDelivery && tk.delivery_app === 'UBER_EATS'
+                const isStaff = tk.ticket_type === 'STAFF'
+                const elapsed = tk.opened_at
+                  ? Math.floor((Date.now() - new Date(tk.opened_at).getTime()) / 60000)
                   : 0
                 return (
                   <button
-                    key={t.id}
-                    onClick={() => navigate(`/ticket/${t.id}`)}
+                    key={tk.id}
+                    onClick={() => navigate(`/ticket/${tk.id}`)}
                     className={`text-left rounded-2xl p-4 min-w-[160px] max-w-[200px] border-2 transition-colors ${
-                      isRappi
+                      isUber
+                        ? 'bg-emerald-900/40 border-emerald-600 hover:bg-emerald-900/70'
+                        : isDelivery
                         ? 'bg-orange-900/40 border-orange-600 hover:bg-orange-900/70'
                         : isStaff ? 'bg-teal-900/40 border-teal-600 hover:bg-teal-900/70'
                         : 'bg-sky-900/40 border-sky-600 hover:bg-sky-900/70'
                     }`}
                   >
-                    <div className={`text-xs font-semibold mb-1 ${isRappi ? 'text-orange-400' : isStaff ? 'text-teal-300' : 'text-sky-400'}`}>
-                      {isRappi ? '🛵 RAPPI' : isStaff ? '🍽 PERSONAL' : '⚡ VENTA RÁPIDA'}
+                    <div className={`text-xs font-semibold mb-1 ${isUber ? 'text-emerald-400' : isDelivery ? 'text-orange-400' : isStaff ? 'text-teal-300' : 'text-sky-400'}`}>
+                      {isDelivery ? `🛵 ${t('delivery.appName.' + (tk.delivery_app || 'RAPPI')).toUpperCase()}` : isStaff ? '🍽 PERSONAL' : '⚡ VENTA RÁPIDA'}
                     </div>
                     <div className="font-bold text-white text-sm truncate">
-                      {isRappi
-                        ? (t.rappi_order_id ? `#${t.rappi_order_id}` : 'Sin ID')
-                        : (t.customer_name || '(sin nombre)')}
+                      {isDelivery
+                        ? (tk.rappi_order_id ? `#${tk.rappi_order_id}` : 'Sin ID')
+                        : (tk.customer_name || '(sin nombre)')}
                     </div>
-                    {isRappi && t.customer_name && (
-                      <div className="text-xs text-orange-300 truncate">{t.customer_name}</div>
+                    {isDelivery && tk.customer_name && (
+                      <div className={`text-xs truncate ${isUber ? 'text-emerald-300' : 'text-orange-300'}`}>{tk.customer_name}</div>
                     )}
                     <div className="flex items-center justify-between mt-2">
                       <span className="text-xs font-mono font-bold text-white">
-                        ${((t.total_cents || 0) / 100).toFixed(2)}
+                        ${((tk.total_cents || 0) / 100).toFixed(2)}
                       </span>
                       <span className="text-xs text-slate-400">
                         {elapsed < 1 ? 'ahora' : `${elapsed}m`}
@@ -651,16 +665,16 @@ export default function FloorMapPage() {
       <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-50 p-4">
         <div className="bg-slate-800 rounded-2xl w-full max-w-sm border border-slate-600 shadow-xl">
           <div className="p-5 border-b border-slate-700">
-            <h2 className="text-lg font-bold">🛵 Orden Rappi</h2>
+            <h2 className="text-lg font-bold">🛵 {t('delivery.newOrder', { app: appLabel })}</h2>
             <p className="text-slate-400 text-sm mt-1">Pedido a domicilio — ya pagado en plataforma.</p>
           </div>
           <div className="p-5 space-y-4">
             <div>
-              <label className="text-xs text-slate-400 block mb-1">ID de Orden Rappi <span className="text-red-400">*</span></label>
+              <label className="text-xs text-slate-400 block mb-1">{t('delivery.orderNumber', { app: appLabel })} <span className="text-red-400">*</span></label>
               <input
                 value={rappiOrderId}
                 onChange={e => setRappiOrderId(e.target.value)}
-                className="w-full bg-slate-700 border border-orange-600 rounded-lg px-3 py-2 font-mono"
+                className={`w-full bg-slate-700 border rounded-lg px-3 py-2 font-mono ${deliveryApp === 'UBER_EATS' ? 'border-emerald-600' : 'border-orange-600'}`}
                 placeholder="p.ej. 123456789"
                 autoFocus
               />
@@ -684,7 +698,7 @@ export default function FloorMapPage() {
             <button
               onClick={handleOpenRappi}
               disabled={creatingRappi || !rappiOrderId.trim()}
-              className="flex-1 py-2.5 bg-orange-600 hover:bg-orange-500 rounded-xl font-bold disabled:opacity-50"
+              className={`flex-1 py-2.5 rounded-xl font-bold disabled:opacity-50 ${deliveryApp === 'UBER_EATS' ? 'bg-emerald-700 hover:bg-emerald-600' : 'bg-orange-600 hover:bg-orange-500'}`}
             >{creatingRappi ? 'Creando…' : 'Crear Orden →'}</button>
           </div>
         </div>

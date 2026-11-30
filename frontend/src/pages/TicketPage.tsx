@@ -11,6 +11,7 @@ import { formatLocalTime } from '../utils/venue'
 import MoveItemsDialog from '../components/MoveItemsDialog'
 import TimerEditDialog from '../components/TimerEditDialog'
 import EditPaymentModal from '../components/EditPaymentModal'
+import { PesoInput } from '../components/PesoInput'
 import PrintRetryBanner from '../components/PrintRetryBanner'
 import { useAuthStore } from '../stores/authStore'
 import { useTimer } from '../hooks/useTimer'
@@ -138,6 +139,10 @@ export default function TicketPage() {
   const [showPinForDiscount, setShowPinForDiscount] = useState(false)
   const [pendingDiscountPct, setPendingDiscountPct] = useState<number | null>(null)
   const [showPayment, setShowPayment] = useState(false)
+  // Delivery (app) close dialog: total printed on the app's ticket
+  const [showAppClose, setShowAppClose] = useState(false)
+  const [appTotalCents, setAppTotalCents] = useState(0)
+  const [appTotalConfirm, setAppTotalConfirm] = useState(false)
   const [paymentType, setPaymentType] = useState<'CASH' | 'CARD'>('CASH')
   const [tendered, setTendered] = useState('')
   const [splitPayment, setSplitPayment] = useState(false)
@@ -189,13 +194,14 @@ export default function TicketPage() {
   // Close modals with Escape
   useEscKey(() => {
     if (closedTicket) return
+    if (showAppClose) { setShowAppClose(false); return }
     if (showPayment) { setShowPayment(false); return }
     if (voidQtyPicker) { setVoidQtyPicker(null); return }
     if (showPinForVoid) { setShowPinForVoid(null); return }
     if (showPinForQty) { setShowPinForQty(null); return }
     if (qtyDisposition) { setQtyDisposition(null); return }
     if (showPinForDiscount) { setShowPinForDiscount(false); setPendingDiscountPct(null); return }
-  }, showPayment || !!voidQtyPicker || !!showPinForVoid || !!showPinForQty || !!qtyDisposition || showPinForDiscount)
+  }, showAppClose || showPayment || !!voidQtyPicker || !!showPinForVoid || !!showPinForQty || !!qtyDisposition || showPinForDiscount)
 
   const { data: ticket, refetch } = useQuery({
     queryKey: ['ticket', id],
@@ -403,15 +409,29 @@ export default function TicketPage() {
     }
   }
 
+  const deliveryAppName = t('delivery.appName.' + (ticket?.delivery_app || 'RAPPI'))
+
+  const openAppClose = () => {
+    setAppTotalCents(0)
+    setAppTotalConfirm(false)
+    setShowAppClose(true)
+  }
+
+  // Send the close. The app total is required here (the backend allows closing without it for the mobile app).
   const handleCloseDelivery = async () => {
-    if (!confirm('¿Cerrar orden Rappi como ya pagada externamente?')) return
+    if (appTotalCents <= 0) return
+    const menuTotal = ticket.total_cents ?? 0
+    const suspicious = appTotalCents < menuTotal || appTotalCents > 2 * menuTotal
+    if (suspicious && !appTotalConfirm) { setAppTotalConfirm(true); return }
     setClosingLoading(true)
     try {
       const res = await client.post(`/tickets/${id}/close`, {
         payment_type: 'EXTERNAL',
         tendered_cents: ticket.total_cents,
         tip_cents: 0,
+        app_total_cents: appTotalCents,
       })
+      setShowAppClose(false)
       setClosedTicket(res.data)
       qc.invalidateQueries({ queryKey: ['resources'] })
       qc.invalidateQueries({ queryKey: ['tickets-pending-payment'] })
@@ -613,7 +633,7 @@ export default function TicketPage() {
             )}
             {ticket.ticket_type === 'DELIVERY' && (
               <div className="mt-1 inline-flex items-center gap-1 bg-orange-900/50 border border-orange-700 rounded-full px-3 py-0.5">
-                <span className="text-orange-400 text-xs font-semibold">🛵 RAPPI</span>
+                <span className="text-orange-400 text-xs font-semibold">🛵 {deliveryAppName.toUpperCase()}</span>
                 {ticket.rappi_order_id && (
                   <span className="text-orange-300 text-xs font-mono">#{ticket.rappi_order_id}</span>
                 )}
@@ -1028,14 +1048,14 @@ export default function TicketPage() {
                 {t('ticket.closeAndPay')}
               </button>
             )}
-            {/* Rappi delivery: close as already-paid externally */}
+            {/* Delivery app order: close as already-paid externally */}
             {ticket.ticket_type === 'DELIVERY' && (
               <button
-                onClick={handleCloseDelivery}
+                onClick={openAppClose}
                 disabled={closingLoading}
                 className="w-full py-3 bg-orange-600 hover:bg-orange-500 rounded-xl font-bold text-lg disabled:opacity-50"
               >
-                {closingLoading ? '⏳ Cerrando…' : '🛵 Cerrar Rappi (ya pagado)'}
+                {closingLoading ? '⏳ Cerrando…' : `🛵 ${t('delivery.closePaid', { app: deliveryAppName })}`}
               </button>
             )}
             {/* Void timer (manager only) — cancel running timer with zero charge */}
@@ -1073,9 +1093,16 @@ export default function TicketPage() {
           <div className="bg-slate-800 rounded-xl p-5 text-center space-y-3">
             <div className="text-green-400 font-bold text-xl">✓ {t('ticket.status.closed')}</div>
             <div className="text-slate-300">
-              {ticket.payment_type === 'CASH' ? '💵 Efectivo' : ticket.payment_type === 'EXTERNAL' ? '🛵 Rappi (externo)' : '💳 Tarjeta'} &nbsp;·&nbsp;
+              {ticket.payment_type === 'CASH' ? '💵 Efectivo' : ticket.payment_type === 'EXTERNAL' ? `🛵 ${t('delivery.paidExternal', { app: deliveryAppName })}` : '💳 Tarjeta'} &nbsp;·&nbsp;
               <span className="font-bold text-sky-400">{cents(ticket.total_cents)}</span>
             </div>
+            {ticket.ticket_type === 'DELIVERY' && (
+              <div className={`text-sm ${ticket.app_total_cents ? 'text-slate-300' : 'text-amber-300'}`}>
+                {ticket.app_total_cents
+                  ? `${t('delivery.appTotal')}: ${cents(ticket.app_total_cents)}`
+                  : t('delivery.noAppTotal')}
+              </div>
+            )}
             {ticket.edited_after_close && (
               <div className="text-xs text-amber-300 bg-amber-900/30 rounded-lg px-3 py-1.5">
                 ✏️ Editado después del cierre
@@ -1274,6 +1301,46 @@ export default function TicketPage() {
         />
       )}
 
+      {showAppClose && ticket && (
+        <div className="fixed inset-0 bg-black/75 flex items-center justify-center z-[60] p-4">
+          <div className="bg-slate-800 rounded-2xl w-full max-w-sm border border-slate-600 shadow-xl">
+            <div className="p-5 border-b border-slate-700">
+              <h2 className="text-lg font-bold">🛵 {t('delivery.closePaid', { app: deliveryAppName })}</h2>
+              <p className="text-slate-400 text-sm mt-1">{t('delivery.appTotalHelp', { app: deliveryAppName })}</p>
+              <p className="text-slate-500 text-xs mt-1">
+                {t('ticket.total')}: <span className="font-mono text-sky-300">{cents(ticket.total_cents ?? 0)}</span>
+              </p>
+            </div>
+            <div className="p-5 space-y-3">
+              <label className="text-xs text-slate-400 block">{t('delivery.appTotal')} <span className="text-red-400">*</span></label>
+              <PesoInput
+                cents={appTotalCents}
+                onChange={c => { setAppTotalCents(c); setAppTotalConfirm(false) }}
+                autoFocus
+              />
+              {appTotalCents <= 0 && (
+                <div className="text-xs text-slate-500">{t('delivery.appTotalRequired')}</div>
+              )}
+              {appTotalConfirm && (
+                <div className="text-sm text-amber-300 bg-amber-900/30 border border-amber-700 rounded-lg px-3 py-2">
+                  {t('delivery.appTotalCheck', { app_total: cents(appTotalCents), menu_total: cents(ticket.total_cents ?? 0) })}
+                </div>
+              )}
+            </div>
+            <div className="flex gap-3 p-5 border-t border-slate-700">
+              <button
+                onClick={() => setShowAppClose(false)}
+                className="flex-1 py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700"
+              >{t('common.cancel')}</button>
+              <button
+                onClick={handleCloseDelivery}
+                disabled={closingLoading || appTotalCents <= 0}
+                className="flex-1 py-2.5 bg-orange-600 hover:bg-orange-500 rounded-xl font-bold disabled:opacity-50"
+              >{closingLoading ? '⏳' : appTotalConfirm ? t('common.confirm') : t('common.close')}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {showPayment && (
         <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4">
           <div className="bg-slate-800 rounded-t-2xl sm:rounded-2xl w-full max-w-sm border border-slate-600 flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
@@ -1582,7 +1649,7 @@ export default function TicketPage() {
               <div className="flex justify-between text-sm">
                 <span className="text-slate-400">{t('ticket.closed.payment')}</span>
                 <span className="font-semibold">
-                  {closedTicket.payment_type === 'CASH' ? t('payment.cash') : t('payment.card')}
+                  {closedTicket.payment_type === 'CASH' ? t('payment.cash') : closedTicket.payment_type === 'EXTERNAL' ? t('delivery.paidExternal', { app: deliveryAppName }) : t('payment.card')}
                   {closedTicket.payment_type_2 && ` + ${closedTicket.payment_type_2 === 'CASH' ? t('payment.cash') : t('payment.card')}`}
                 </span>
               </div>
