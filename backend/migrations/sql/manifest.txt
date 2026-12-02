@@ -41,3 +41,4 @@
 057_low_stock_threshold_not_null
 058_cash_counts
 059_delivery_apps
+060_loyalty

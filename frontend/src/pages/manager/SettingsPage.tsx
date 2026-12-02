@@ -9,6 +9,7 @@ import { VenueSettings } from '../../components/VenueSettings'
 import { OwnerLimits } from '../../components/OwnerLimits'
 import { FixedCostsSettings } from '../../components/FixedCostsSettings'
 import { LicenseSettings } from '../../components/LicenseSettings'
+import { LoyaltySettings, LoyaltyRewardsReadOnly } from '../../components/LoyaltySettings'
 import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useAuthStore } from '../../stores/authStore'
@@ -21,7 +22,7 @@ export default function SettingsPage() {
   const { hash } = useLocation()
   // Inicio and Rentabilidad link to #costos-fijos: jump to it once it is on the page.
   useEffect(() => {
-    if (hash !== '#costos-fijos' && hash !== '#licencia') return
+    if (hash !== '#costos-fijos' && hash !== '#licencia' && hash !== '#lealtad') return
     const id = hash.slice(1)
     const timer = setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }), 300)
     return () => clearTimeout(timer)
@@ -74,6 +75,7 @@ export default function SettingsPage() {
         {isAdmin && <OwnerLimits />}
         {isAdmin && <FixedCostsSettings />}
         {isAdmin && <LicenseSettings />}
+        {isAdmin ? <LoyaltySettings /> : <LoyaltyRewardsReadOnly />}
 
         <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 mb-4">
           <div className="font-semibold mb-4">🌐 {t('settings.language')}</div>

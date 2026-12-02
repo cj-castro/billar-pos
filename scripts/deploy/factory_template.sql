@@ -59,6 +59,8 @@ TRUNCATE TABLE
     ledger_violations,
     line_item_modifiers,
     line_item_promotions,
+    loyalty_outbox,
+    loyalty_reward_links,
     open_cigarette_boxes,
     pin_attempts,
     pool_timer_sessions,
@@ -68,6 +70,7 @@ TRUNCATE TABLE
     safe_collections,
     sale_item_costs,
     ticket_line_items,
+    ticket_loyalty_redemptions,
     ticket_promo_decisions,
     tickets,
     token_blocklist,
@@ -115,6 +118,11 @@ UPDATE users
 -- boot and starts its 14-day activation period from zero.
 DELETE FROM settings WHERE key LIKE 'license.%';
 
+-- Loyalty: the frequenteasy address, API key and cached reward list belong to
+-- one bar, and so do the reward links (they carry that account's reward ids).
+-- A new bar starts with loyalty off and links its own rewards.
+DELETE FROM settings WHERE key LIKE 'loyalty.%';
+
 INSERT INTO settings (key, value)
 VALUES ('factory_template.pending_credential_reset', 'true')
 ON CONFLICT (key) DO UPDATE SET value = 'true';
@@ -134,6 +142,12 @@ BEGIN
 
     SELECT count(*) INTO n FROM settings WHERE key LIKE 'license.%';
     IF n <> 0 THEN RAISE EXCEPTION 'factory: % license settings survived', n; END IF;
+
+    SELECT count(*) INTO n FROM settings WHERE key LIKE 'loyalty.%';
+    IF n <> 0 THEN RAISE EXCEPTION 'factory: % loyalty settings survived', n; END IF;
+
+    SELECT count(*) INTO n FROM ticket_loyalty_redemptions;
+    IF n <> 0 THEN RAISE EXCEPTION 'factory: % loyalty redemptions survived', n; END IF;
 
     SELECT count(*) INTO n FROM users WHERE password_hash <> 'FACTORY_TEMPLATE_AWAITING_RESET';
     IF n <> 0 THEN RAISE EXCEPTION 'factory: % users kept a usable password', n; END IF;

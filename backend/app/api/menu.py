@@ -55,6 +55,11 @@ def delete_category(cat_id):
     if claims.get('role') not in ('ADMIN',):
         return jsonify({'error': 'FORBIDDEN'}), 403
     cat = MenuCategory.query.get_or_404(cat_id)
+    from app.models.loyalty import LoyaltyRewardLink
+    link = LoyaltyRewardLink.query.filter_by(category_id=cat_id).first()
+    if link is not None:
+        msg = f'Esta categoría está ligada a la recompensa «{link.title}» de frequenteasy.'
+        return jsonify({'error': msg, 'code': 'CATEGORIA_LIGADA', 'message': msg}), 409
     item_count = MenuItem.query.filter_by(category_id=cat_id).count()
     if item_count > 0:
         return jsonify({'error': f'La categoría tiene {item_count} productos. Elimínalos o muévelos primero.'}), 409

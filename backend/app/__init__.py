@@ -58,6 +58,7 @@ def create_app(config_class=Config):
     from .api.analytics import analytics_bp
     from .api.home import home_bp
     from .api.license import license_bp, license_guard
+    from .api.loyalty import loyalty_bp
 
     app.register_blueprint(auth_bp,          url_prefix='/api/v1/auth')
     app.register_blueprint(resources_bp,     url_prefix='/api/v1/resources')
@@ -77,6 +78,7 @@ def create_app(config_class=Config):
     app.register_blueprint(analytics_bp,     url_prefix='/api/v1/analytics')
     app.register_blueprint(home_bp,          url_prefix='/api/v1/home')
     app.register_blueprint(license_bp,       url_prefix='/api/v1/license')
+    app.register_blueprint(loyalty_bp,       url_prefix='/api/v1/loyalty')
 
     # License enforcement (read-only / locked). No switch turns it off: see
     # app/api/license.py for what each stage refuses and what stays allowed.
@@ -158,6 +160,7 @@ def create_app(config_class=Config):
         )
         from .models.waiting_list import WaitingListEntry  # noqa: F401
         from .models.token_blocklist import TokenBlocklist  # noqa: F401
+        from .models.loyalty import LoyaltyRewardLink, TicketLoyaltyRedemption, LoyaltyOutbox  # noqa: F401
 
         # Creates new tables; skips existing ones (unit_catalog, insumos_base,
         # sale_item_costs, inventory_movements are created here on fresh installs).

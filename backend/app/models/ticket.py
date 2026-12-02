@@ -50,6 +50,8 @@ class Ticket(db.Model):
     line_items = db.relationship('TicketLineItem', backref='ticket', lazy='dynamic', cascade='all,delete-orphan')
     timer_sessions = db.relationship('PoolTimerSession', backref='ticket', lazy='dynamic', cascade='all,delete-orphan')
     applied_promos = db.relationship('LineItemPromotion', backref='ticket_ref', lazy='dynamic')
+    loyalty_redemptions = db.relationship('TicketLoyaltyRedemption', lazy='select',
+                                          order_by='TicketLoyaltyRedemption.created_at')
 
     def recalculate_totals(self):
         items = self.line_items.filter(TicketLineItem.status != 'VOIDED').all()
@@ -73,8 +75,19 @@ class Ticket(db.Model):
             for p in self.applied_promos.all()
             if p.line_item_id is None or p.line_item_id in active_item_ids
         )
-        manual = round(self.subtotal_cents * (self.manual_discount_pct or 0) / 100)
-        self.discount_cents = discounts + manual
+        # Loyalty rewards (frequenteasy). The hook runs only when the ticket
+        # has redemptions, so every other ticket is computed exactly as before.
+        # Rewards come after promotions and before the manual %, which is then
+        # taken on what the rewards left.
+        loyalty = 0
+        manual_base = self.subtotal_cents
+        if self.loyalty_redemptions:
+            from app.services import loyalty_svc
+            loyalty_svc.refresh_discounts(self)
+            loyalty = loyalty_svc.counted_discount_cents(self)
+            manual_base = max(0, self.subtotal_cents - loyalty)
+        manual = round(manual_base * (self.manual_discount_pct or 0) / 100)
+        self.discount_cents = discounts + loyalty + manual
 
         pool_total = sum(
             (s.charge_cents or 0)
@@ -163,6 +176,9 @@ class Ticket(db.Model):
             )
         if include_items:
             d['line_items'] = [i.to_dict(promo_info=promo_by_line.get(i.id)) for i in self.line_items.all()]
+            # Loyalty rewards: name, reward, status, discount; never the PIN or key.
+            from app.services.loyalty_svc import redemption_dict
+            d['loyalty_redemptions'] = [redemption_dict(r) for r in self.loyalty_redemptions]
         if include_timer:
             d['timer_sessions'] = [s.to_dict() for s in self.timer_sessions.all()]
         # waiting_list_entry: pass in from the caller to avoid a per-ticket query.

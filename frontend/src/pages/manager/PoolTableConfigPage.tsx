@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import NavBar from '../../components/NavBar'
+import ManagerBackButton from '../../components/ManagerBackButton'
 import { PesoInput } from '../../components/PesoInput'
 import client from '../../api/client'
 import toast from 'react-hot-toast'
@@ -62,6 +64,9 @@ export default function PoolTableConfigPage() {
   }
 
   return (
+    <>
+    <NavBar />
+    <ManagerBackButton />
     <div className="p-6 text-white max-w-3xl mx-auto">
       <h1 className="text-2xl font-bold mb-6">🎱 Pool Table Billing Config</h1>
       <div className="space-y-4">
@@ -118,5 +123,6 @@ export default function PoolTableConfigPage() {
         })}
       </div>
     </div>
+    </>
   )
 }
