@@ -7,7 +7,7 @@ from app.extensions import db, socketio
 from app.models.waiting_list import WaitingListEntry
 from app.models.resource import Resource, PoolTableConfig
 from app.models.ticket import Ticket, TicketLineItem, PoolTimerSession
-from app.services import audit_svc
+from app.services import audit_svc, loyalty_svc
 # Shared with tickets.py so both transfer paths stop pool timers identically.
 # tickets.py does not import this module, so there is no import cycle.
 from app.api.tickets import _stop_active_timer
@@ -190,6 +190,8 @@ def _cancel_seated_ticket(entry, user_id):
     ticket.closed_at = datetime.now(timezone.utc)
     ticket.closed_by = user_id
     ticket.version += 1
+    # Not a paid bill: a loyalty reward on this ticket goes back to the customer.
+    loyalty_svc.on_ticket_dropped(ticket, 'cancel', user_id)
     audit_svc.log(user_id, 'TICKET_CANCEL', 'ticket', ticket.id,
                   after={'reason': 'Waiting-list entry marked NO_SHOW/CANCELLED'})
     return True, None, True

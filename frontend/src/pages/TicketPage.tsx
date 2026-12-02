@@ -13,6 +13,8 @@ import TimerEditDialog from '../components/TimerEditDialog'
 import EditPaymentModal from '../components/EditPaymentModal'
 import { PesoInput } from '../components/PesoInput'
 import PrintRetryBanner from '../components/PrintRetryBanner'
+import LoyaltyRewardDialog from '../components/LoyaltyRewardDialog'
+import LoyaltyRewardLines from '../components/LoyaltyRewardLines'
 import { useAuthStore } from '../stores/authStore'
 import { useTimer } from '../hooks/useTimer'
 import { useEscKey } from '../hooks/useEscKey'
@@ -114,6 +116,7 @@ export default function TicketPage() {
   const isManager = user?.role === 'MANAGER' || user?.role === 'ADMIN'
 
   const [showAddItem, setShowAddItem] = useState(false)
+  const [showLoyalty, setShowLoyalty] = useState(false)
   const [showTransfer, setShowTransfer] = useState(false)
   const [showEditPayment, setShowEditPayment] = useState(false)
   const [showPinForVoid, setShowPinForVoid] = useState<string[] | null>(null)
@@ -194,6 +197,7 @@ export default function TicketPage() {
   // Close modals with Escape
   useEscKey(() => {
     if (closedTicket) return
+    if (showLoyalty) { setShowLoyalty(false); return }
     if (showAppClose) { setShowAppClose(false); return }
     if (showPayment) { setShowPayment(false); return }
     if (voidQtyPicker) { setVoidQtyPicker(null); return }
@@ -201,7 +205,7 @@ export default function TicketPage() {
     if (showPinForQty) { setShowPinForQty(null); return }
     if (qtyDisposition) { setQtyDisposition(null); return }
     if (showPinForDiscount) { setShowPinForDiscount(false); setPendingDiscountPct(null); return }
-  }, showAppClose || showPayment || !!voidQtyPicker || !!showPinForVoid || !!showPinForQty || !!qtyDisposition || showPinForDiscount)
+  }, showLoyalty || showAppClose || showPayment || !!voidQtyPicker || !!showPinForVoid || !!showPinForQty || !!qtyDisposition || showPinForDiscount)
 
   const { data: ticket, refetch } = useQuery({
     queryKey: ['ticket', id],
@@ -417,6 +421,11 @@ export default function TicketPage() {
     setShowAppClose(true)
   }
 
+  // Rewards that were on the ticket but not used: the server lists them on close.
+  const showLoyaltyWarnings = (data: any) => {
+    for (const w of data?.loyalty_warnings ?? []) toast(w, { icon: '🎁', duration: 8000 })
+  }
+
   // Send the close. The app total is required here (the backend allows closing without it for the mobile app).
   const handleCloseDelivery = async () => {
     if (appTotalCents <= 0) return
@@ -433,6 +442,7 @@ export default function TicketPage() {
       })
       setShowAppClose(false)
       setClosedTicket(res.data)
+      showLoyaltyWarnings(res.data)
       qc.invalidateQueries({ queryKey: ['resources'] })
       qc.invalidateQueries({ queryKey: ['tickets-pending-payment'] })
     } catch (err: any) {
@@ -489,6 +499,7 @@ export default function TicketPage() {
       })
       setShowPayment(false)
       setClosedTicket(res.data)
+      showLoyaltyWarnings(res.data)
       qc.invalidateQueries({ queryKey: ['resources'] })
       qc.invalidateQueries({ queryKey: ['tickets-pending-payment'] })
     } catch (err: any) {
@@ -876,6 +887,18 @@ export default function TicketPage() {
               </div>
             ))}
           </div>
+        )}
+
+        {/* Loyalty rewards (frequenteasy). discount_cents already includes their discounts. */}
+        {ticket.loyalty_enabled && isManager && ticket.status === 'OPEN'
+          && ticket.ticket_type !== 'DELIVERY' && ticket.ticket_type !== 'STAFF' && (
+          <button onClick={() => setShowLoyalty(true)}
+            className="w-full mb-2 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-xl text-sm font-semibold">
+            🎁 {t('loyaltyTicket.button')}
+          </button>
+        )}
+        {(ticket.loyalty_redemptions ?? []).length > 0 && (
+          <div className="mb-2"><LoyaltyRewardLines ticket={ticket} canEdit={isManager} /></div>
         )}
 
         {/* Totals */}
@@ -1633,6 +1656,8 @@ export default function TicketPage() {
       )}
 
       {/* ── Ticket Closed Overlay ─────────────────────────────────────────── */}
+      {showLoyalty && <LoyaltyRewardDialog ticketId={ticket.id} onClose={() => setShowLoyalty(false)} />}
+
       {closedTicket && (
         <div className="fixed inset-0 bg-black/85 flex items-center justify-center z-[60] p-4">
           <div className="bg-slate-800 rounded-2xl w-full max-w-sm border border-green-700 shadow-2xl shadow-green-900/40 overflow-hidden">

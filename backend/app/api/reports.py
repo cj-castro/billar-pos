@@ -169,7 +169,7 @@ def promotions_report():
         ORDER BY discount_cents DESC
     """)
     rows = db.session.execute(sql, {'from_dt': from_dt, 'to_dt': to_dt}).mappings().all()
-    return jsonify([{
+    out = [{
         'promotion_id': r['promotion_id'],
         'promotion_name': r['promotion_name'],
         'promo_type': r['promo_type'],
@@ -179,7 +179,27 @@ def promotions_report():
         'gross_cents': _int(r['gross_cents']),
         'discount_cents': _int(r['discount_cents']),
         'net_cents': _int(r['gross_cents']) - _int(r['discount_cents']),
-    } for r in rows])
+    } for r in rows]
+
+    # Loyalty rewards (frequenteasy) on the same closed tickets. CONSUMED and
+    # REVIEW count (a REVIEW redemption keeps its discount on the closed bill);
+    # RELEASED does not. See loyalty_svc.loyalty_given.
+    from app.services.loyalty_svc import loyalty_given
+    g = loyalty_given(from_dt, to_dt)
+    if g['tickets']:
+        out.append({
+            'promotion_id': 'loyalty',  # a fixed key: the report page uses it as a row key
+            'promotion_name': 'Recompensas de lealtad',
+            'promo_type': 'LOYALTY',
+            'tickets_count': g['tickets'],
+            'applications': g['tickets'],
+            'units_discounted': 0,
+            'gross_cents': g['cents'],
+            'discount_cents': g['cents'],
+            'net_cents': 0,
+        })
+        out.sort(key=lambda x: x['discount_cents'], reverse=True)
+    return jsonify(out)
 
 
 @reports_bp.route('/payments', methods=['GET'])

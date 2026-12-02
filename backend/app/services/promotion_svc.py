@@ -355,6 +355,12 @@ def free_seconds_for_session(ticket, session, end_time: datetime = None) -> int:
     baseline = int(getattr(session, 'promo_free_seconds', 0) or 0)
     if ticket is None or session is None or session.start_time is None:
         return baseline
+    # Loyalty reward minutes (frequenteasy): split over the sessions played
+    # since the reward was applied, the unused rest carried to the next one
+    # (loyalty_svc.pool_allocation). 0 (and no query beyond the redemption
+    # list) when the ticket has none.
+    from app.services import loyalty_svc
+    baseline += loyalty_svc.session_free_seconds(ticket, session)
 
     end = end_time or session.end_time or datetime.now(timezone.utc)
     promos = Promotion.query.filter_by(

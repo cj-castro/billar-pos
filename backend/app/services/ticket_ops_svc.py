@@ -21,6 +21,7 @@ from app.extensions import db
 from app.models.inventory import SaleItemCost
 from app.models.ticket import (LineItemModifier, LineItemPromotion, PoolTimerSession,
                                Ticket, TicketLineItem)
+from app.services import loyalty_svc
 
 _Q4 = Decimal('0.0001')
 
@@ -177,10 +178,14 @@ def edit_session(ticket: Ticket, s: PoolTimerSession, new_start: datetime, new_e
         n_end = new_end or now
         if new_start < o_end and o.start_time < n_end:
             raise ValueError('OVERLAP: se encima con otro tiempo de esta cuenta')
+    split = loyalty_svc.pool_split(ticket)
     s.start_time, s.end_time = new_start, new_end
     if new_end is not None:
         r = _charge(s, new_end)
         s.duration_seconds, s.charge_cents = r['duration_seconds'], r['charge_cents']
+    # Loyalty pool minutes carry over between sessions: other stopped
+    # sessions may now take more or less of them.
+    loyalty_svc.resync_pool_charges(ticket, split, skip={s.id})
     s.is_manual_edit = True
     s.manual_edit_reason = reason.strip()
 
@@ -229,6 +234,7 @@ def grant_free_time(ticket: Ticket, approver, minutes: int, reason: str) -> Pool
     limit = comp_svc._int_setting('comps.owner_above_cents')
     if limit and value > limit and approver.role != 'ADMIN':
         raise PermissionError(f'OWNER_REQUIRED: tiempo gratis de más de ${limit / 100:,.2f} lo autoriza el dueño')
+    split = loyalty_svc.pool_split(ticket)
     s.manual_free_seconds = minutes * 60
     s.manual_free_reason = reason
     s.manual_free_by = approver.id
@@ -236,6 +242,7 @@ def grant_free_time(ticket: Ticket, approver, minutes: int, reason: str) -> Pool
     if s.end_time is not None:
         r = _charge(s, s.end_time)
         s.duration_seconds, s.charge_cents = r['duration_seconds'], r['charge_cents']
+    loyalty_svc.resync_pool_charges(ticket, split, approver.id, skip={s.id})
     return s
 
 
@@ -247,8 +254,10 @@ def remove_free_time(ticket: Ticket) -> PoolTimerSession:
          .order_by(PoolTimerSession.start_time.desc()).first())
     if s is None:
         raise ValueError('NO_FREE_TIME: no hay tiempo gratis que quitar')
+    split = loyalty_svc.pool_split(ticket)
     s.manual_free_seconds, s.manual_free_reason, s.manual_free_by, s.manual_free_at = 0, None, None, None
     if s.end_time is not None:
         r = _charge(s, s.end_time)
         s.duration_seconds, s.charge_cents = r['duration_seconds'], r['charge_cents']
+    loyalty_svc.resync_pool_charges(ticket, split, skip={s.id})
     return s

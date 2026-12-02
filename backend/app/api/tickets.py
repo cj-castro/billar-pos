@@ -4,7 +4,7 @@ import json
 import uuid
 from urllib.request import urlopen, Request
 from urllib.error import URLError, HTTPError
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
@@ -21,7 +21,7 @@ from app.models.menu import MenuItem
 from app.models.inventory import InventoryItem, SaleItemCost
 from app.models.promotion import Promotion, TicketPromoDecision
 from app.models.waiting_list import WaitingListEntry
-from app.services import audit_svc, billing, inventory_svc, promotion_svc, settings_svc
+from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, settings_svc
 from app.config import Config
 from app.services.venue_svc import bar_tz
 
@@ -314,6 +314,8 @@ def get_ticket(ticket_id):
             d['available_promotions'] = []
     else:
         d['available_promotions'] = []
+    # So the ticket screen never has to call an owner-only loyalty route.
+    d['loyalty_enabled'] = loyalty_svc.is_enabled()
     return jsonify(d)
 
 
@@ -1244,6 +1246,9 @@ def close_ticket(ticket_id):
     audit_svc.log(user_id, 'TICKET_CLOSE', 'ticket', ticket.id,
                   after={'total_cents': ticket.total_cents, 'tip_cents': tip_cents,
                          'payment_type': payment_type, 'payment_type_2': payment_type_2})
+    # Loyalty rewards: consume the used ones, give back the rest. Rows and a
+    # queue only; frequenteasy is called later by the scheduler, never here.
+    loyalty_warnings = loyalty_svc.on_ticket_closed(ticket, user_id)
     db.session.commit()
     _emit_floor_update()
     if wl_changed:
@@ -1251,6 +1256,7 @@ def close_ticket(ticket_id):
 
     result = ticket.to_dict()
     result['change_due'] = change_due
+    result['loyalty_warnings'] = loyalty_warnings
     return jsonify(result)
 
 
@@ -1381,6 +1387,7 @@ def cancel_ticket(ticket_id):
 
     audit_svc.log(user_id, 'TICKET_CANCEL', 'ticket', ticket_id,
                   after={'reason': 'Opened by mistake — no items, no pool time'})
+    loyalty_svc.on_ticket_dropped(ticket, 'cancel', user_id)
     db.session.commit()
     _emit_floor_update()
     if wl_changed:
@@ -1444,6 +1451,7 @@ def void_timer(ticket_id):
         ticket.closed_by = user_id
         ticket.closed_at = now
         ticket.resource_id = None  # must clear BEFORE commit due to check constraint
+        loyalty_svc.on_ticket_dropped(ticket, 'void-timer', user_id)
 
     audit_svc.log(user_id, 'TIMER_VOID', 'pool_timer', active_session.id,
                   after={'status': 'CANCELLED', 'charge_cents': 0,
@@ -1783,6 +1791,9 @@ def force_close_ticket(ticket_id):
     if ticket.status != 'OPEN':
         return jsonify({'error': 'TICKET_NOT_OPEN'}), 409
 
+    # Not a paid bill: rewards go back first, so the totals below exclude them.
+    loyalty_svc.on_ticket_dropped(ticket, 'force-close', user_id)
+
     # Stop any running timer
     _stop_active_timer(ticket, user_id)
     db.session.flush()
@@ -1863,6 +1874,7 @@ def clean_ghost_tickets():
     closed_ids = []
     wl_any_changed = False
     for ticket in ghosts:
+        loyalty_svc.on_ticket_dropped(ticket, 'clean-ghosts', user_id)
         _stop_active_timer(ticket, user_id)
         db.session.flush()
         ticket.recalculate_totals()
@@ -1883,6 +1895,17 @@ def clean_ghost_tickets():
     if wl_any_changed:
         socketio.emit('waiting:update', {}, room='floor')
     return jsonify({'ok': True, 'cleaned': len(closed_ids), 'ticket_ids': closed_ids})
+
+
+def _print_payload(ticket) -> dict:
+    """ticket.to_dict() plus one named line per loyalty reward discount in
+    applied_promotions, the list the print agent prints line by line. Only
+    the receipt gets them: the ticket screen shows its own reward lines."""
+    payload = ticket.to_dict()
+    lines = loyalty_svc.print_lines(ticket)
+    if lines:
+        payload['applied_promotions'] = list(payload.get('applied_promotions') or []) + lines
+    return payload
 
 
 @tickets_bp.route('/<ticket_id>/print', methods=['POST'])
@@ -1917,7 +1940,7 @@ def print_ticket(ticket_id):
     job.status = 'SENT'
     db.session.commit()
 
-    payload = ticket.to_dict()
+    payload = _print_payload(ticket)
     payload['unpaid'] = unpaid
     payload['job_id'] = job.id
 
@@ -1981,7 +2004,7 @@ def reprint_ticket(ticket_id):
     db.session.add(job)
     db.session.commit()
 
-    payload = ticket.to_dict()
+    payload = _print_payload(ticket)
     payload['reprint'] = True
     payload['job_id']  = job.id
 
@@ -2319,3 +2342,198 @@ def remove_free_time(ticket_id):
     db.session.commit()
     socketio.emit('ticket:updated', {'ticket_id': ticket_id}, room=f'ticket:{ticket_id}')
     return jsonify(ticket.to_dict())
+
+
+# ── Loyalty rewards (frequenteasy) ───────────────────────────────────────────
+# Manager/Admin only. Order of checks: role (403), loyalty on (409), PIN limit
+# (429), then the rest. The API key never appears here (the client holds it).
+
+LOYALTY_PIN_WINDOW = timedelta(minutes=10)
+LOYALTY_PIN_MAX_WRONG = 5     # wrong PINs per user in the window, from audit_log
+LOYALTY_OFFLINE_WINDOW = timedelta(minutes=10)
+LOYALTY_FAILED_SAVE = ('No se pudo guardar la recompensa. Se regresó al cliente; '
+                       'intenta de nuevo.')
+
+
+def _loyalty_gate():
+    """(user, None) for an active manager/admin with loyalty on, else (None, response)."""
+    from app.models.user import User
+    user = db.session.get(User, get_jwt_identity())
+    if not user or not user.is_active or user.role not in ('MANAGER', 'ADMIN'):
+        return None, (jsonify({'error': 'FORBIDDEN',
+                               'message': loyalty_svc.MESSAGES['FORBIDDEN']}), 403)
+    if not loyalty_svc.is_enabled():
+        return None, loyalty_refusal_response(loyalty_svc.LoyaltyRefusal('LOYALTY_DISABLED'))
+    return user, None
+
+
+def loyalty_refusal_response(e):
+    from app.api.loyalty import refusal_response
+    return refusal_response(e)
+
+
+def _loyalty_recent(action, since_delta, *, user_id=None, ticket_id=None) -> int:
+    from app.models.audit import AuditLog
+    q = AuditLog.query.filter(AuditLog.action == action,
+                              AuditLog.created_at >= datetime.now(timezone.utc) - since_delta)
+    if user_id:
+        q = q.filter(AuditLog.user_id == user_id)
+    if ticket_id:
+        q = q.filter(AuditLog.entity_type == 'ticket', AuditLog.entity_id == str(ticket_id))
+    return q.count()
+
+
+def _loyalty_pin_limited(user_id) -> bool:
+    return _loyalty_recent('LOYALTY_PIN_WRONG', LOYALTY_PIN_WINDOW,
+                           user_id=user_id) >= LOYALTY_PIN_MAX_WRONG
+
+
+def _loyalty_note_failure(user_id, ticket_id, refusal) -> None:
+    """After a rollback: keep a trace of a wrong PIN (feeds the limit) or of a
+    frequenteasy outage (unlocks the offline apply). Never stores the PIN."""
+    action = {'PIN_NO_ENCONTRADO': 'LOYALTY_PIN_WRONG',
+              'FRECUENTEASY_NO_RESPONDE': 'LOYALTY_LOOKUP_DOWN'}.get(refusal.code)
+    if not action:
+        return
+    audit_svc.log(user_id, action, 'ticket', ticket_id, after={'code': refusal.code})
+    db.session.commit()
+
+
+def _loyalty_ticket_answer(ticket):
+    d = ticket.to_dict()
+    d['loyalty_enabled'] = True
+    return jsonify(d)
+
+
+@tickets_bp.route('/<ticket_id>/loyalty/lookup', methods=['POST'])
+@jwt_required()
+def loyalty_lookup(ticket_id):
+    user, err = _loyalty_gate()
+    if err:
+        return err
+    ticket = Ticket.query.get_or_404(ticket_id)
+    if _loyalty_pin_limited(user.id):
+        return loyalty_refusal_response(loyalty_svc.LoyaltyRefusal(
+            'DEMASIADOS_INTENTOS', 'Demasiados PIN incorrectos. Espera unos minutos.'))
+    pin = (request.get_json(silent=True) or {}).get('pin')
+    try:
+        info = loyalty_svc.lookup_pin(ticket, pin)
+    except loyalty_svc.LoyaltyRefusal as e:
+        db.session.rollback()
+        _loyalty_note_failure(user.id, ticket_id, e)
+        return loyalty_refusal_response(e)
+    db.session.rollback()
+    return jsonify(info)
+
+
+@tickets_bp.route('/<ticket_id>/loyalty', methods=['POST'])
+@jwt_required()
+def loyalty_apply(ticket_id):
+    user, err = _loyalty_gate()
+    if err:
+        return err
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    offline = data.get('offline') is True
+    # FOR UPDATE first: serializes with the close hooks and the background
+    # confirm (lock order everywhere: ticket, then redemption rows).
+    ticket = Ticket.query.with_for_update().get_or_404(ticket_id)
+    refusal_cls = loyalty_svc.LoyaltyRefusal
+    if not offline and _loyalty_pin_limited(user.id):
+        db.session.rollback()
+        return loyalty_refusal_response(refusal_cls(
+            'DEMASIADOS_INTENTOS', 'Demasiados PIN incorrectos. Espera unos minutos.'))
+    if offline and not _loyalty_recent('LOYALTY_LOOKUP_DOWN', LOYALTY_OFFLINE_WINDOW,
+                                       ticket_id=ticket_id):
+        db.session.rollback()
+        return loyalty_refusal_response(refusal_cls(
+            'OFFLINE_NO_PERMITIDO',
+            'Solo se puede aplicar sin conexión cuando frequenteasy no respondió '
+            'al buscar el PIN en esta cuenta.'))
+
+    canje_id = None
+    try:
+        if offline:
+            loyalty_svc.apply_offline(ticket, data.get('pin'), data.get('reward_id'), user.id)
+        else:
+            red = loyalty_svc.apply_pin(ticket, data.get('pin'), user.id)
+            canje_id = red.canje_id
+        db.session.commit()   # right after aplicar: nothing else sits in between
+    except refusal_cls as e:
+        db.session.rollback()
+        _loyalty_note_failure(user.id, ticket_id, e)
+        return loyalty_refusal_response(e)
+    except Exception as e:  # noqa: BLE001
+        current_app.logger.error('loyalty apply failed on ticket %s (%s)', ticket_id,
+                                 type(e).__name__)
+        if canje_id:   # aplicar went through but the commit did not: give it back
+            # First, before touching the DB: the release needs no connection.
+            try:
+                client = loyalty_client.client_from_settings()
+                loyalty_svc.release_quietly(client, canje_id)
+            except Exception as e2:  # noqa: BLE001
+                current_app.logger.error('loyalty release after failure not sent (%s)',
+                                         type(e2).__name__)
+        try:
+            db.session.rollback()
+        except Exception as e3:  # noqa: BLE001
+            current_app.logger.error('loyalty rollback failed (%s)', type(e3).__name__)
+        return jsonify({'error': 'LOYALTY_ERROR', 'message': LOYALTY_FAILED_SAVE}), 500
+    _loyalty_emit(ticket_id, ticket)
+    return _loyalty_ticket_answer(ticket)
+
+
+def _loyalty_emit(ticket_id, ticket):
+    _emit_floor_update()
+    socketio.emit('ticket:updated', {'ticket_id': ticket_id, 'version': ticket.version},
+                  room=f'ticket:{ticket_id}')
+
+
+def _loyalty_locked(ticket_id, redemption_id):
+    """Ticket FOR UPDATE, then the redemption row FOR UPDATE (that order)."""
+    from app.models.loyalty import TicketLoyaltyRedemption
+    ticket = Ticket.query.with_for_update().get_or_404(ticket_id)
+    red = (TicketLoyaltyRedemption.query
+           .filter_by(id=redemption_id, ticket_id=ticket_id).with_for_update().first())
+    return ticket, red
+
+
+@tickets_bp.route('/<ticket_id>/loyalty/<redemption_id>', methods=['PATCH'])
+@jwt_required()
+def loyalty_choose_unit(ticket_id, redemption_id):
+    user, err = _loyalty_gate()
+    if err:
+        return err
+    ticket, red = _loyalty_locked(ticket_id, redemption_id)
+    if red is None:
+        db.session.rollback()
+        return jsonify({'error': 'NOT_FOUND', 'message': 'Esa recompensa no está en la cuenta.'}), 404
+    line_id = (request.get_json(silent=True) or {}).get('line_item_id')
+    try:
+        loyalty_svc.choose_target(red, line_id if isinstance(line_id, str) else None, user.id)
+        db.session.commit()
+    except loyalty_svc.LoyaltyRefusal as e:
+        db.session.rollback()
+        return loyalty_refusal_response(e)
+    _loyalty_emit(ticket_id, ticket)
+    return _loyalty_ticket_answer(ticket)
+
+
+@tickets_bp.route('/<ticket_id>/loyalty/<redemption_id>', methods=['DELETE'])
+@jwt_required()
+def loyalty_release(ticket_id, redemption_id):
+    user, err = _loyalty_gate()
+    if err:
+        return err
+    ticket, red = _loyalty_locked(ticket_id, redemption_id)
+    if red is None:
+        db.session.rollback()
+        return jsonify({'error': 'NOT_FOUND', 'message': 'Esa recompensa no está en la cuenta.'}), 404
+    try:
+        loyalty_svc.release_redemption(red, user.id)
+        db.session.commit()
+    except loyalty_svc.LoyaltyRefusal as e:
+        db.session.rollback()
+        return loyalty_refusal_response(e)
+    _loyalty_emit(ticket_id, ticket)
+    return _loyalty_ticket_answer(ticket)

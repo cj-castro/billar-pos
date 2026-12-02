@@ -32,6 +32,12 @@ _DEFAULTS: dict[str, str] = {
 @settings_bp.route('/<key>', methods=['GET'])
 @jwt_required()
 def get_setting(key: str):
+    # loyalty.* is read only through /api/v1/loyalty (owner settings, never the
+    # key; managers get the reward list). Here it would hand the frequenteasy
+    # address and the saved reward copy to any logged-in role.
+    if key.startswith('loyalty.'):
+        return jsonify({'error': 'FORBIDDEN',
+                        'message': 'La lealtad se configura en Configuración → Lealtad.'}), 403
     s = Setting.query.get(key)
     value = s.value if s else _DEFAULTS.get(key, '')
     return jsonify({'key': key, 'value': value})
@@ -56,6 +62,10 @@ def put_setting(key: str):
     if key.startswith('license.'):
         return jsonify({'error': 'FORBIDDEN',
                         'message': 'La licencia solo se cambia pegando un código en Configuración → Licencia.'}), 403
+    # loyalty.* is written only by the owner endpoints under /api/v1/loyalty.
+    if key.startswith('loyalty.'):
+        return jsonify({'error': 'FORBIDDEN',
+                        'message': 'La lealtad se configura en Configuración → Lealtad.'}), 403
     uid  = get_jwt_identity()
     user = User.query.get(uid)
     if not user or user.role not in ('MANAGER', 'ADMIN'):

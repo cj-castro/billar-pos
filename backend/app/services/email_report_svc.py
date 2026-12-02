@@ -103,6 +103,14 @@ def _summary(f, t) -> dict:
     """), {'f': f, 't': t}).mappings().one()
     out.update(dict(prof))
 
+    # Loyalty rewards given on the day's closed tickets (CONSUMED, plus REVIEW
+    # whose discount stayed on the bill; never RELEASED). Informational: the
+    # discount part is already inside discount_cents, the pool part inside the
+    # lower pool_cents.
+    from app.services.loyalty_svc import loyalty_given, reward_notices
+    out['loyalty_cents'] = loyalty_given(f, t)['cents']
+    out['loyalty_notices'] = reward_notices()   # from the hourly copy; empty while off
+
     items_net = _int(prof['items_net_cents'])
     out['coverage_pct'] = (round(_int(prof['net_with_cost_cents']) / items_net * 100, 1)
                            if items_net else None)
@@ -262,10 +270,34 @@ def _no_data_row(cols):
             f'font-style:italic;text-align:center;">Sin datos para este período</td></tr>')
 
 
+def _loyalty_notice_box(notices) -> str:
+    """frequenteasy rewards the owner should look at (names come from
+    frequenteasy, so they are escaped)."""
+    if not notices or not notices.get('count'):
+        return ''
+    from html import escape
+    items = []
+    for x in notices.get('unlinked') or []:
+        items.append(f'<li>Nueva, sin ligar: <b>{escape(str(x.get("title") or ""))}</b></li>')
+    for x in notices.get('renamed') or []:
+        items.append(f'<li>Cambió de nombre: «{escape(str(x.get("old") or ""))}» → '
+                     f'<b>{escape(str(x.get("new") or ""))}</b> (revisa la liga)</li>')
+    for x in notices.get('gone') or []:
+        items.append(f'<li>Ya no existe en frequenteasy: <b>{escape(str(x.get("title") or ""))}</b></li>')
+    return f'''
+    <div style="margin:14px 0;padding:12px 14px;background:#ECFDF5;border:1px solid #6EE7B7;
+                border-radius:8px;font-size:12px;color:#065F46;line-height:1.5;">
+      <b>🎁 Recompensas de frequenteasy por revisar</b>
+      <ul style="margin:6px 0 6px 18px;padding:0;">{''.join(items)}</ul>
+      Revísalas en el POS: Configuración → Lealtad.
+    </div>'''
+
+
 def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=None) -> str:
     net      = _int(summary['net_cents'])
     gross    = _int(summary['gross_cents'])
     disc     = _int(summary['discount_cents'])
+    loyalty  = _int(summary.get('loyalty_cents'))
     tips     = _int(summary['tips_cents'])
     pool_inc = _int(summary['pool_cents'])
     tickets  = _int(summary['total_tickets'])
@@ -297,6 +329,7 @@ def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=N
       {stat_row('Utilidad Bruta',                 _pesos(profit),
                 f'Margen {margin_pct:.1f}% · COGS {_pesos(cogs)}', '#059669')}
       {stat_row('Descuentos y Promociones',       _pesos(disc),    '', '#EF4444')}
+      {stat_row('Recompensas de lealtad',         _pesos(loyalty), 'ya incluidas en descuentos y tiempo de mesa', '#EF4444') if loyalty else ''}
       {stat_row('Propinas',                       _pesos(tips),
                 f'Efectivo {_pesos(_int(summary.get("tips_cash_cents")))} · '
                 f'Tarjeta {_pesos(_int(summary.get("tips_card_cents")))}', '#F59E0B')}
@@ -486,7 +519,7 @@ def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=N
   <!-- Body -->
   <tr><td style="background:#FFFFFF;border-radius:0 0 12px 12px;padding:28px 32px;">
 
-    {_section('💰 Resumen del Día', summary_table + coverage_note)}
+    {_section('💰 Resumen del Día', summary_table + coverage_note + _loyalty_notice_box(summary.get('loyalty_notices')))}
     {_section('⏰ Ingresos por Hora', hours_table)}
     {_section('🍺 Top Productos (por venta bruta)', products_table)}
     {_section('👥 Rendimiento del Personal', staff_table)}

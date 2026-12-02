@@ -21,3 +21,5 @@ from .supplier import Supplier
 from .print_job import PrintJob
 from .setting import Setting
 
+
+from .loyalty import LoyaltyRewardLink, TicketLoyaltyRedemption, LoyaltyOutbox
