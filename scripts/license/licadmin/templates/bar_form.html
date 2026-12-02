@@ -1,0 +1,53 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Nuevo bar' if mode == 'new' else 'Editar datos' }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('index') }}">Bares</a> › {% if mode == 'new' %}Nuevo bar{% else %}<a href="{{ url_for('bar_detail', bar_id=bar.id) }}">{{ bar.name }}</a> › Editar datos{% endif %}</div>
+<div class="page-head"><div><h1>{{ 'Nuevo bar' if mode == 'new' else 'Editar datos: ' ~ bar.name }}</h1></div></div>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" class="stack card form-card">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="two">
+<div class="field"><label for="name">Nombre</label>
+<input name="name" id="name" value="{{ v.name or '' }}" placeholder="El Cometa" required></div>
+{% if mode == 'new' %}
+<div class="field"><label for="bar_id">Id corto</label>
+<input name="bar_id" id="bar_id" value="{{ v.bar_id or '' }}" placeholder="elcometa" autocapitalize="off" spellcheck="false" required>
+<span class="hint">Minúsculas, sin espacios (ej. elcometa). No se puede cambiar después.</span></div>
+{% endif %}
+</div>
+<div class="two">
+<div class="field"><label for="contact_name">Contacto</label>
+<input name="contact_name" id="contact_name" value="{{ v.contact_name or '' }}" autocomplete="off"></div>
+<div class="field"><label for="phone">Teléfono (WhatsApp)</label>
+<input name="phone" id="phone" type="tel" value="{{ v.phone or '' }}" placeholder="55 1234 5678">
+<span class="hint">10 dígitos. Se usa para el botón de WhatsApp.</span></div>
+</div>
+{% if mode == 'new' %}
+<div class="field"><label for="install_id">Install ID</label>
+<input name="install_id" id="install_id" class="mono" value="{{ v.install_id or '' }}" autocapitalize="off" spellcheck="false" required>
+<span class="hint">Está en el POS del bar: Configuración → Licencia. Pégalo tal cual.</span></div>
+{% endif %}
+{% if plans %}
+<div class="field"><label for="plan_id">Plan</label>
+<select name="plan_id" id="plan_id">
+<option value="" {% if not v.plan_id %}selected{% endif %}>— sin plan —</option>
+{% for p in plans %}<option value="{{ p.id }}" {% if v.plan_id == p.id|string %}selected{% endif %}>{{ p.name }} · {{ p.months }} {{ 'mes' if p.months == 1 else 'meses' }} · {{ p.price_cents | money }}{% if not p.active %} (desactivado){% endif %}</option>{% endfor %}
+</select></div>
+{% else %}
+<input type="hidden" name="plan_id" value="">
+<p class="notice">Todavía no hay planes: <a href="{{ url_for('plans_list') }}">crea un plan en Planes</a> para asignarlo a este bar.</p>
+{% endif %}
+<div class="field"><label for="notes">Notas</label>
+<textarea name="notes" id="notes" rows="3">{{ v.notes or '' }}</textarea></div>
+<label class="check"><input type="checkbox" name="perpetual" value="1" {% if v.perpetual %}checked{% endif %}>
+<span><strong>Sin vencimiento</strong><span class="hint">El bar no paga mensualidad (como Bola 8). El código se crea al guardar.</span></span></label>
+{% if mode == 'edit' %}
+<label class="check"><input type="checkbox" name="confirmar" value="1">
+<span><strong>Confirmo el cambio de "Sin vencimiento"</strong><span class="hint">Márcalo solo si cambiaste la casilla de arriba.</span></span></label>
+{% endif %}
+<div class="form-actions">
+<button class="btn primary">Guardar</button>
+<a class="btn" href="{{ url_for('index') if mode == 'new' else url_for('bar_detail', bar_id=bar.id) }}">Cancelar</a>
+</div>
+</form>
+{% endblock %}

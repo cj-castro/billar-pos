@@ -1,0 +1,19 @@
+# Ignore de BuildKit solo para scripts/license/Dockerfile (no afecta a otras imágenes).
+*
+!scripts/license/
+!backend/app/services/license_core.py
+!backend/app/services/license_key.py
+**/__pycache__
+**/*.pyc
+scripts/license/test_*.py
+scripts/license/Dockerfile*
+scripts/license/docker-compose*.yml
+scripts/license/README.md
+**/.env*
+**/*.pem
+**/*.key
+**/*.db
+**/*.db-journal
+**/registry*.json
+**/github-token
+**/test_*.py

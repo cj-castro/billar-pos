@@ -1428,6 +1428,179 @@ def test_cli():
     shutil.rmtree(d, ignore_errors=True)
 
 
+def _license_rig(pull_resp, apply_resp=(0, "{}"), code="BPL1.new.sig", responses=None):
+    d = tempfile.mkdtemp(prefix="lic-")
+    state = os.path.join(d, "state.json")
+
+    def cp(args, **kw):
+        with open(args[-1], "w") as f:
+            f.write(code)
+        return 0, ""
+    r = {"license-info --install-id": (0, "inst-1\n"), "docker create": (0, "licid\n"),
+         "docker cp": cp, "license-apply": apply_resp, "docker pull": pull_resp}
+    r.update(responses or {})
+    fake = FakeRunner(r)
+    ops = Ops(fake, registry="ghcr.io/cj-castro")
+    msgs = []
+    return d, state, fake, ops, msgs
+
+
+def _applies(fake):
+    return [c for c in fake.commands() if "license-apply" in c]
+
+
+def test_sync_license():
+    # 5.1 new code -> applied once; same code next night -> applied again (5.3):
+    # the backend decides (re-pasting the stored code is a no-op, exit 0), so a
+    # database restored to before the latest license gets it back.
+    d, state, fake, ops, msgs = _license_rig((0, "pulled"))
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    check("5.1 new code: apply called once", out == "applied" and len(_applies(fake)) == 1)
+    check("5.1 code passed as argv element", fake.calls[[i for i, c in enumerate(fake.commands())
+          if "license-apply" in c][0]]["args"][-1] == "BPL1.new.sig")
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-29")
+    check("5.3 same code next night: apply called again (DB restore safe), no Slack",
+          out == "applied" and len(_applies(fake)) == 2 and msgs == [])
+    check("5.1/5.3 no messages, nothing restarted",
+          msgs == [] and not any(" up " in " %s " % c or " down " in c or "restart" in c for c in fake.commands()))
+    shutil.rmtree(d, ignore_errors=True)
+
+    # an old memory file ("seen" = the code last applied) does not stop the apply
+    d, state, fake, ops, msgs = _license_rig((0, "pulled"))
+    with open(os.path.join(d, runmod.LICENSE_STATE_NAME), "w") as f:
+        json.dump({"last_run": "2026-11-27", "seen": "BPL1.new.sig"}, f)
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    check("5.3 code remembered from before a DB restore: still applied",
+          out == "applied" and len(_applies(fake)) == 1 and msgs == [])
+    shutil.rmtree(d, ignore_errors=True)
+
+    # 5.2 pull fails: manifest unknown
+    d, state, fake, ops, msgs = _license_rig((1, "manifest unknown"))
+    out = runmod.sync_license(ops, {}, state, msgs.append)
+    check("5.2 no image: no apply, no notify", out == "no_image" and _applies(fake) == [] and msgs == [])
+    shutil.rmtree(d, ignore_errors=True)
+
+    # 5.4 other install -> one notify, not repeated the next night
+    d, state, fake, ops, msgs = _license_rig((0, "ok"), (1, "LICENSE_OTHER_INSTALL\nlicense-apply: refused (x)"))
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    check("5.4 LICENSE_OTHER_INSTALL: exactly one Spanish notify",
+          len(msgs) == 1 and "LICENSE_OTHER_INSTALL" in msgs[0] and "Licencia" in msgs[0])
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-29")
+    check("5.4 same bad code not re-reported (but still tried)", len(msgs) == 1 and len(_applies(fake)) == 2)
+    shutil.rmtree(d, ignore_errors=True)
+
+    # a bad code, then a good one, then a different bad one: each bad code reported once
+    d, state, fake, ops, msgs = _license_rig((0, "ok"), (1, "LICENSE_INVALID\nlicense-apply: refused (x)"))
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    fake.responses["license-apply"] = (0, "{}")
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-29")
+    fake.responses["license-apply"] = (1, "LICENSE_INVALID\nlicense-apply: refused (x)")
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-30")
+    check("5.4 bad code reported again after a good apply in between", len(msgs) == 2)
+    shutil.rmtree(d, ignore_errors=True)
+
+    d, state, fake, ops, msgs = _license_rig((0, "ok"), (1, "LICENSE_OLDER\nlicense-apply: refused (older)"))
+    out = runmod.sync_license(ops, {}, state, msgs.append)
+    check("LICENSE_OLDER is benign: no notify", out == "older" and msgs == [])
+    shutil.rmtree(d, ignore_errors=True)
+
+    d, state, fake, ops, msgs = _license_rig((0, "ok"), (1, "weird crash"))
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    check("unknown apply failure: no notify, retried next night", out == "failed" and msgs == [])
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-29")
+    check("unknown apply failure retried", len(_applies(fake)) == 2)
+    shutil.rmtree(d, ignore_errors=True)
+
+    # update in progress: skipped entirely
+    d, state, fake, ops, msgs = _license_rig((0, "ok"))
+    st = core.State()
+    st.in_progress = {"to": NEW}
+    core.save_state(state, st)
+    out = runmod.sync_license(ops, {}, state, msgs.append)
+    check("in-progress update: license skipped, no commands", out == "skipped" and fake.calls == [])
+    shutil.rmtree(d, ignore_errors=True)
+
+    # login skipped without token, still tries pull; with token logs in
+    d, state, fake, ops, msgs = _license_rig((0, "ok"))
+    runmod.sync_license(ops, {}, state, msgs.append)
+    check("no token: no login, pull still tried",
+          not any("docker login" in c for c in fake.commands()) and any("docker pull" in c for c in fake.commands()))
+    shutil.rmtree(d, ignore_errors=True)
+
+    # runner raising never escapes
+    class Boom:
+        def __getattr__(self, n):
+            raise RuntimeError("boom")
+    d = tempfile.mkdtemp(prefix="lic-")
+    out = runmod.sync_license(Boom(), {}, os.path.join(d, "s.json"), lambda t: None)
+    check("exception swallowed", out == "error")
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def test_license_once_per_day():
+    d, state, fake, ops, msgs = _license_rig((0, "ok"))
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    n = len(fake.calls)
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    check("second call same date: skipped, no commands", out == "already_today" and len(fake.calls) == n)
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28", force=True)
+    check("force (run-now) still runs the same date", out != "already_today" and len(fake.calls) > n)
+    n = len(fake.calls)
+    out = runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-29")
+    check("different date runs again", out != "already_today" and len(fake.calls) > n)
+    shutil.rmtree(d, ignore_errors=True)
+
+    d, state, fake, ops, msgs = _license_rig((1, "manifest unknown"))
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    n = len(fake.calls)
+    runmod.sync_license(ops, {}, state, msgs.append, today="2026-11-28")
+    check("failed attempt also counts as today's attempt", len(fake.calls) == n)
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def test_license_before_update_and_never_blocks():
+    from updater import __main__ as cli
+    import io
+    import contextlib
+    order = []
+
+    def fake_run_update(*a, **k):
+        order.append("update")
+        return "noop"
+
+    def run_with(sync):
+        d = tempfile.mkdtemp(prefix="cli-lic-")
+        saved = (cli.run.run_update, cli.run.sync_license, cli.LOCK_PATH, cli.make_ops,
+                 cli.make_notifier, cli.STATE_PATH)
+        try:
+            cli.run.run_update = fake_run_update
+            cli.run.sync_license = sync
+            cli.LOCK_PATH = os.path.join(d, "lock")
+            cli.STATE_PATH = os.path.join(d, "state.json")
+            cli.make_ops = lambda: object()
+            cli.make_notifier = lambda env, echo=False: (lambda text: None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cli.cmd_run_now({"TZ": "America/Mexico_City"})
+        finally:
+            (cli.run.run_update, cli.run.sync_license, cli.LOCK_PATH, cli.make_ops,
+             cli.make_notifier, cli.STATE_PATH) = saved
+            shutil.rmtree(d, ignore_errors=True)
+
+    def ok_sync(*a, **k):
+        order.append("license")
+    code = run_with(ok_sync)
+    check("5.5 license runs before the update", order == ["license", "update"] and code == 0)
+
+    order.clear()
+
+    def bad_sync(*a, **k):
+        order.append("license")
+        raise RuntimeError("boom")
+    code = run_with(bad_sync)
+    check("5.5 license failure never blocks the update, outcome unchanged",
+          order == ["license", "update"] and code == 0)
+
+
 def main():
     import logging
     logging.basicConfig(level=logging.WARNING)

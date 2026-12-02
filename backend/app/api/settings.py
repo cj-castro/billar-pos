@@ -50,6 +50,12 @@ _NUMERIC_KEYS = {
 def put_setting(key: str):
     """Upsert one setting. PATCH is an alias of PUT: the row is a single
     scalar, so a partial update and a replacement are the same operation."""
+    # license.* is written only by POST /api/v1/license (verified, audited),
+    # for every role: an owner editing license.max_seen_at or
+    # license.first_unlicensed_at here would undo the license check.
+    if key.startswith('license.'):
+        return jsonify({'error': 'FORBIDDEN',
+                        'message': 'La licencia solo se cambia pegando un código en Configuración → Licencia.'}), 403
     uid  = get_jwt_identity()
     user = User.query.get(uid)
     if not user or user.role not in ('MANAGER', 'ADMIN'):

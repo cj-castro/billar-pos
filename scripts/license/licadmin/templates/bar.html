@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+{% block title %}{{ bar.name }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('index') }}">Bares</a> › {{ bar.name }}</div>
+<div class="page-head">
+<div class="title"><h1>{{ bar.name }}</h1>
+<span class="pill {{ bar.stage }}">{{ 'al día' if bar.stage == 'ok' else bar.stage_label }}</span>
+{% if bar.archived %}<span class="tag">archivado</span>{% endif %}</div>
+<div id="bar-actions" class="actions">
+{% block bar_actions %}
+{% if bar.archived %}
+<form method="post" action="{{ url_for('bar_reactivate', bar_id=bar.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn primary">Reactivar</button></form>
+{% else %}
+<a class="btn" href="{{ url_for('bar_edit', bar_id=bar.id) }}">Editar datos</a>
+{% if bar.needs_code or bar.licenses %}<form method="post" action="{{ url_for('bar_code', bar_id=bar.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn{% if bar.needs_code or install_changed or bar.perpetual %} primary{% endif %}">{{ 'Emitir código' if bar.needs_code and not install_changed else 'Reenviar código' }}</button></form>{% endif %}
+{% if not bar.perpetual %}<a class="btn primary" href="{{ url_for('bar_payment', bar_id=bar.id) }}">Registrar pago</a>{% endif %}
+{% endif %}
+{% endblock %}
+</div>
+</div>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+{% if install_changed %}<p class="warn-box"><strong>Install ID cambiado: reenvía el código</strong> para que el bar reciba un código con el install ID nuevo.</p>{% endif %}
+{% block bar_notices %}{% endblock %}
+
+<div class="grid-2">
+<section class="card">
+<h2>Licencia</h2>
+<dl>
+<dt>Estado</dt><dd><span class="pill {{ bar.stage }}">{{ bar.stage_label }}</span>{% if bar.needs_code %} <span class="tag red">pago sin código</span>{% endif %}</dd>
+<dt>Pagado hasta</dt><dd>{% if bar.perpetual %}sin vencimiento{% elif bar.paid_until %}<time datetime="{{ bar.paid_until }}">{{ bar.paid_until | fecha }}</time> <span class="hint">({{ bar.paid_until | vence }})</span>{% else %}—{% endif %}</dd>
+<dt>Plan</dt><dd>{{ bar.plan_name or "—" }}</dd>
+<dt>Install ID</dt><dd><code>{{ bar.install_id }}</code></dd>
+</dl>
+</section>
+<section class="card">
+<h2>Contacto</h2>
+<dl>
+<dt>Contacto</dt><dd>{{ bar.contact_name or '—' }}</dd>
+<dt>Teléfono</dt><dd>{{ bar.phone or '—' }}</dd>
+<dt>Id</dt><dd><code>{{ bar.id }}</code></dd>
+<dt>Notas</dt><dd class="notes">{{ bar.notes or '—' }}</dd>
+</dl>
+</section>
+</div>
+
+<section class="card flush">
+<h2>Pagos</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Fecha</th><th>Plan</th><th class="num">Meses</th><th>Método</th><th class="num">Monto</th><th class="hide-sm">Nota</th></tr></thead>
+<tbody>
+{% for p in bar.payments %}
+<tr><td><time datetime="{{ p.date }}">{{ p.date | fecha }}</time></td><td>{{ p.plan_name or '—' }}</td><td class="num">{{ p.months }}</td><td>{{ p.method | metodo }}</td><td class="num">{{ p.amount_cents | money }}</td><td class="hide-sm">{{ p.note or '—' }}</td></tr>
+{% else %}
+<tr><td colspan="6" class="empty">— Sin pagos todavía —</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="card flush">
+<h2>Códigos emitidos</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Emitido</th><th>Pagado hasta</th><th>Publicación</th><th></th></tr></thead>
+<tbody>
+{% for l in bar.licenses %}
+<tr><td>{{ l.issued_at | fechahora }}</td>
+<td>{% if l.paid_until %}<time datetime="{{ l.paid_until }}">{{ l.paid_until | fecha }}</time>{% else %}sin vencimiento{% endif %}</td>
+<td>{% if not loop.first %}<span class="pill">reemplazado</span>{% elif l.published_at %}<span class="pill ok">publicado</span>{% else %}<span class="pill warning">no publicado</span>{% endif %}</td>
+<td class="num"><a href="{{ url_for('license_screen', license_id=l.license_id) }}">Ver código</a></td></tr>
+{% else %}
+<tr><td colspan="4" class="empty">— Sin códigos todavía —</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</section>
+
+{% if not bar.archived %}
+<details class="more">
+<summary>Más opciones</summary>
+<div class="more-body">
+<div class="more-item">
+<h3>Cambiar install ID</h3>
+<p class="hint">Úsalo cuando el bar reinstaló el POS en otra computadora. Después de cambiarlo, reenvía el código.</p>
+<form method="post" action="{{ url_for('bar_install', bar_id=bar.id) }}" class="field-row">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input name="install_id" class="mono" aria-label="Install ID nuevo" placeholder="123e4567-e89b-12d3-a456-426614174000">
+<button class="btn">Cambiar</button>
+</form>
+</div>
+<div class="more-item">
+<h3>Archivar bar</h3>
+<p class="hint">El bar deja de aparecer en la lista. No se borra nada y puedes reactivarlo después.</p>
+<form method="post" action="{{ url_for('bar_archive', bar_id=bar.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn danger">Archivar</button></form>
+</div>
+</div>
+</details>
+{% endif %}
+{% endblock %}

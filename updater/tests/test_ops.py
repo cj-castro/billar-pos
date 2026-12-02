@@ -813,12 +813,69 @@ def test_prune_images():
         check("prune: an exception is logged, not raised", False)
 
 
+def test_license_ops():
+    code_text = "BPL1.abc.def"
+
+    def cp(args, **kw):
+        with open(args[-1], "w") as f:
+            f.write(code_text + "\n")
+        return 0, ""
+    fake, o = make_ops({"docker create": (0, "licid\n"), "docker cp": cp}, registry="localhost:5001")
+    got = o.pull_license("inst-1")
+    cmds = joined(fake)
+    check("pull_license: returns the code text", got == code_text)
+    check("pull_license: pulls the license image by install id",
+          cmds[0] == "docker pull localhost:5001/billar-pos-license:inst-1")
+    check("pull_license: copies /license/code.txt", first_index(cmds, "docker cp licid:/license/code.txt") > 0)
+    check("pull_license: removes container last", cmds[-1] == "docker rm -f licid")
+
+    fake, o = make_ops({"docker pull": (1, "manifest unknown")})
+    check("pull_license: pull failure -> None, no create", o.pull_license("x") is None
+          and not any("docker create" in c for c in joined(fake)))
+    fake, o = make_ops({"docker pull": (1, "unauthorized")})
+    check("pull_license: unauthorized -> None", o.pull_license("x") is None)
+    fake, o = make_ops({"docker create": (0, "licid\n"), "docker cp": (1, "no such file")})
+    check("pull_license: missing code.txt -> None, container removed",
+          o.pull_license("x") is None and joined(fake)[-1] == "docker rm -f licid")
+
+    fake, o = make_ops({"flask license-apply": (0, '{"stage": "ok"}')})
+    check("license apply: True on exit 0", o.backend_license_apply(code_text) is True)
+    args = fake.calls[-1]["args"]
+    check("license apply: compose exec -T backend, code is one argv element",
+          args[-4:] == ["backend", "flask", "license-apply", code_text] and "-T" in args and "exec" in args)
+    check("license apply: never up/down/restart",
+          not any(w in " ".join(args) for w in (" up ", " down ", "restart")))
+    # The real Runner returns stdout (the code line) FOLLOWED by stderr on failure.
+    for err in ("LICENSE_OTHER_INSTALL", "LICENSE_OLDER", "LICENSE_INVALID"):
+        fake, o = make_ops({"flask license-apply":
+                            (1, "%s\nlicense-apply: refused (not for this bar)\n" % err)})
+        check("license apply: %s found before a stderr line" % err,
+              o.backend_license_apply(code_text) is False and o.last_license_error == err)
+    fake, o = make_ops({"flask license-apply": (1, "license-apply: refused (x)\n")})
+    check("license apply: only a stderr line -> False, no code",
+          o.backend_license_apply(code_text) is False and o.last_license_error == "")
+    fake, o = make_ops({"flask license-apply": (0, "{}")})
+    o.backend_license_apply(code_text)
+    check("license calls have short timeouts",
+          fake.calls[-1]["timeout"] <= 30)
+    fake, o = make_ops({"docker create": (0, "licid\n"), "docker cp": (1, "x")})
+    o.pull_license("x")
+    check("pull_license: pull timeout <= 90, others <= 30",
+          fake.calls[0]["timeout"] <= 90 and all(c["timeout"] <= 30 for c in fake.calls[1:]))
+    fake, o = make_ops({"flask license-info": (0, '{"stage": "ok", "install_id": "i1"}')})
+    check("license info: parses JSON", o.backend_license_info().get("install_id") == "i1")
+    fake, o = make_ops({"flask license-info": (1, "boom")})
+    check("license info: failure -> {}", o.backend_license_info() == {})
+    fake, o = make_ops({"license-info --install-id": (0, "i1\n")})
+    check("install id read", o.backend_install_id() == "i1")
+
+
 def main():
     for t in (test_fake_runner, test_runner_redaction, test_runner_io, test_project_and_defaults,
               test_login, test_pull_release, test_open_counts, test_live_migration_versions,
               test_backup, test_rehearse, test_restore, test_compose_commands, test_healthy,
               test_stderr_kept_out_of_parsed_reads, test_healthy_budget, test_healthy_telegram,
-              test_recover_interrupted_swap, test_prune_images):
+              test_recover_interrupted_swap, test_prune_images, test_license_ops):
         try:
             t()
         except Exception as e:  # a crash is a failure, not a pass

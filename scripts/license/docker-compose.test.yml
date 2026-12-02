@@ -1,0 +1,14 @@
+# Modo de prueba: no toca tus datos ni ghcr.io.
+#   LICENSE_TEST_DIR=/tmp/licencias-prueba docker compose -p licencias-prueba -f /Users/cjcastro/devops/billar-pos/scripts/license/docker-compose.yml -f /Users/cjcastro/devops/billar-pos/scripts/license/docker-compose.test.yml up --build
+# Para detenerlo: Ctrl+C, o  docker compose -p licencias-prueba -f /Users/cjcastro/devops/billar-pos/scripts/license/docker-compose.yml -f /Users/cjcastro/devops/billar-pos/scripts/license/docker-compose.test.yml down
+# Datos desechables en LICENSE_TEST_DIR, llave y llave pública de prueba propias, publicación falsa
+# (BILLAR_LICENSE_DOCKER=/bin/true), sin login de token y remoto git local (LICENSE_TEST_DIR/remote.git).
+# LICENSE_TEST_KEYS (opcional): carpeta con private.pem de prueba; por defecto se genera una nueva.
+services:
+  licencias:
+    environment:
+      BILLAR_LICENSE_TEST: "1"
+      BILLAR_LICENSE_DOCKER: /bin/true
+    volumes: !override
+      - ${LICENSE_TEST_DIR:?Define LICENSE_TEST_DIR con una carpeta desechable}:/data
+      - ${LICENSE_TEST_KEYS:-${LICENSE_TEST_DIR}/keys}:/keys:ro

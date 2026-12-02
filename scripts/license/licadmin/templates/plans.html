@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block title %}Planes{% endblock %}
+{% block content %}
+<div class="page-head">
+<div><h1>Planes</h1><p class="hint">Cada plan fija cuántos meses cubre un pago y su precio.</p></div>
+<a class="btn primary" href="{{ url_for('plan_new') }}">+ Nuevo plan</a>
+</div>
+<div class="card flush">
+<div class="table-wrap">
+<table>
+<thead><tr><th>Plan</th><th class="num">Meses</th><th class="num">Precio</th><th></th></tr></thead>
+<tbody>
+{% for p in plans %}
+<tr>
+<td><strong>{{ p.name }}</strong>{% if not p.active %} <span class="tag">desactivado</span>{% endif %}</td>
+<td class="num">{{ p.months }}</td>
+<td class="num">{{ p.price_cents | money }}</td>
+<td><div class="row-actions"><a class="btn small" href="{{ url_for('plan_edit', plan_id=p.id) }}">Editar</a>
+{% if p.active %}<form method="post" action="{{ url_for('plan_deactivate', plan_id=p.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small">Desactivar</button></form>
+{% else %}<form method="post" action="{{ url_for('plan_activate', plan_id=p.id) }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small">Activar</button></form>{% endif %}</div></td>
+</tr>
+{% else %}
+<tr><td colspan="4" class="empty">Todavía no hay planes. <a href="{{ url_for('plan_new') }}">Crea el primero</a> (por ejemplo, Mensual: 1 mes, $1,500).</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</div>
+<p class="below">{% if show_inactive %}<a href="{{ url_for('plans_list') }}">Ocultar desactivados</a>
+{% else %}<a href="{{ url_for('plans_list', inactivos=1) }}">Ver desactivados</a>{% endif %}</p>
+{% endblock %}

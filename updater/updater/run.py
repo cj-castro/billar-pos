@@ -37,6 +37,7 @@ Safety rules kept here:
   during the switch or the resume leads to a rollback.
 """
 import errno
+import json
 import logging
 import os
 import re
@@ -188,6 +189,88 @@ def self_update(ops, new_sha):
         return False
     log.info("self-update helper started; this updater will now be replaced")
     return True
+
+
+LICENSE_STATE_NAME = "license_sync.json"
+LICENSE_BAD = ("LICENSE_INVALID", "LICENSE_OTHER_INSTALL")
+
+
+def sync_license(ops, env, state_path, notify_fn, log=log, *, today=None, force=False):
+    """Fetch the bar's license image and apply its code. Never raises, never
+    restarts anything, never changes or delays the update. Skipped while an
+    update is in progress (the rollback/resume path).
+
+    The fetched code is applied every night, even when it is the code applied
+    the night before: the backend treats the stored code as a no-op (exit 0),
+    and after a database restore to a point before the latest license, this is
+    what puts the renewal back. A small file next to the state file remembers
+    only the last code reported bad (LICENSE_INVALID / LICENSE_OTHER_INSTALL),
+    so the Slack message is sent once per bad code, not every night.
+
+    Runs at most once per local date (`today`, YYYY-MM-DD; the hourly retries of
+    a deferred update must not repeat it); force=True (run-now) always runs."""
+    try:
+        if _load_state(state_path).in_progress:
+            return "skipped"
+        if today is None:
+            today = datetime.now(local_tz(env or {})).date().isoformat()
+        mem_path = os.path.join(os.path.dirname(state_path) or ".", LICENSE_STATE_NAME)
+        try:
+            with open(mem_path, "r", encoding="utf-8") as f:
+                mem = json.load(f)
+            if not isinstance(mem, dict):
+                mem = {}
+        except (OSError, ValueError):
+            mem = {}
+        if not force and mem.get("last_run") == today:
+            return "already_today"
+
+        def save():
+            try:
+                _atomic_write(mem_path, json.dumps(mem).encode("utf-8"))
+            except Exception as e:
+                log.warning("license: could not save sync file: %s", e)
+        # Counted before any network call: a hang or failure is still today's attempt.
+        mem["last_run"] = today
+        save()
+        token = (env or {}).get("GHCR_TOKEN") or ""
+        if token.strip():
+            ops.login((env or {}).get("GHCR_USER") or "", token)
+        install_id = ops.backend_install_id()
+        if not install_id:
+            log.info("license: install id not available; skipped")
+            return "no_install_id"
+        code = ops.pull_license(install_id)
+        if not code:
+            return "no_image"
+        if "seen" in mem:       # older memory file: "seen" was applied OR reported
+            mem.setdefault("reported", mem.pop("seen"))
+        ok = ops.backend_license_apply(code)
+        err = getattr(ops, "last_license_error", "")
+        if ok or err == "LICENSE_OLDER":
+            if err == "LICENSE_OLDER":
+                log.info("license: published code is older than the stored one; ignored")
+            outcome = "applied" if ok else "older"
+            if mem.pop("reported", None) is not None:
+                save()
+            return outcome
+        if err not in LICENSE_BAD:
+            log.info("license: apply failed (%s); will retry tomorrow", err or "no detail")
+            return "failed"
+        if mem.get("reported") != code:
+            try:
+                notify_fn("Licencia publicada no válida para esta instalación (%s). "
+                          "Revisa con CJ." % err)
+            except Exception as e:
+                log.warning("message not sent: %s", type(e).__name__)
+            mem["reported"] = code
+            save()
+        else:
+            log.info("license: published code still refused (%s); already reported", err)
+        return "failed"
+    except Exception as e:
+        log.warning("license sync failed (ignored): %s", redact(repr(e), env or {}))
+        return "error"
 
 
 def run_update(ops, env, state_path, now, notify_fn, *, report=None, backup_dir=None,

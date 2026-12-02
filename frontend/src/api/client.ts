@@ -1,5 +1,7 @@
 import axios from 'axios'
 import { useAuthStore } from '../stores/authStore'
+import i18n from '../i18n'
+import { queryClient } from './queryClient'
 
 const client = axios.create({
   baseURL: '/api/v1',
@@ -29,6 +31,17 @@ client.interceptors.response.use(
   (r) => r,
   async (err) => {
     const originalRequest = err.config
+
+    // Licensing: show the server's English text when the UI is in English (one place, so
+    // every existing toast that reads `.message` gets it), and re-check the license when
+    // the server says the system is locked.
+    const body = err.response?.data
+    if (body && typeof body === 'object') {
+      if (i18n.language === 'en' && body.message_en) body.message = body.message_en
+      if (err.response.status === 403 && body.error === 'LICENSE_LOCKED') {
+        queryClient.invalidateQueries({ queryKey: ['license'] })
+      }
+    }
 
     if (err.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true

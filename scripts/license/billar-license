@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""Herramienta de licencias de BilliardBar POS (corre en la Mac del dueño).
+
+Comandos: keygen, plan add, plan list, bar add, bar set-install, paid, issue, publish, list, web.
+La llave privada nunca se imprime ni se guarda en la base de datos.
+"""
+import argparse
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from cryptography.hazmat.primitives import serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
+
+from licadmin import service  # noqa: E402
+from licadmin.service import METHODS, Fail  # noqa: E402
+from licadmin.store import open_db  # noqa: E402
+
+
+def show(bar, code):
+    print(f"Bar: {bar['name']}")
+    print(f"Pagado hasta: {'sin vencimiento' if bar['perpetual'] else bar['paid_until']}")
+    print('Código de licencia:')
+    print(code)
+
+
+def publish(conn, license_id):
+    """Devuelve True si se publicó. Si falla, el código ya está impreso."""
+    if service.publish_license(conn, license_id):
+        lic = conn.execute('SELECT bar_id FROM licenses WHERE license_id=?', (license_id,)).fetchone()
+        bar = conn.execute('SELECT install_id FROM bars WHERE id=?', (lic['bar_id'],)).fetchone()
+        print(f'Publicada: {service.IMAGE}:{bar["install_id"]}')
+        return True
+    row = conn.execute('SELECT publish_error FROM licenses WHERE license_id=?', (license_id,)).fetchone()
+    print(f'ERROR: no se pudo publicar la licencia ({row["publish_error"]}). '
+          'El código de arriba sirve: envíaselo al cliente por WhatsApp. '
+          'Para publicar después: billar-license publish <bar_id>', file=sys.stderr)
+    return False
+
+
+def finish(conn, bar_id, lic, no_publish):
+    show(service.get_bar(conn, bar_id), lic['code'])
+    if no_publish:
+        return 0
+    return 0 if publish(conn, lic['license_id']) else 1
+
+
+def cmd_keygen(args):
+    path = service.key_path()
+    if os.path.exists(path):
+        raise Fail(f'Ya existe una llave en {path}. No se sobrescribe.')
+    folder = os.path.dirname(path)
+    if folder and not os.path.isdir(folder):
+        os.makedirs(folder, mode=0o700)  # solo se crea (y protege) una carpeta nueva
+        os.chmod(folder, 0o700)
+    key = Ed25519PrivateKey.generate()
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                            serialization.NoEncryption())
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(pem)
+    os.chmod(path, 0o600)
+    print(service.pub_b64(key))
+    print(f'Guarda una copia de {path} fuera de esta Mac (sin ella no puedes emitir licencias).')
+
+
+def cmd_bar_add(args):
+    conn = open_db()
+    plan_id = service.plan_by_name(conn, args.plan)['id'] if args.plan else None
+    bar = service.add_bar(conn, args.bar_id, args.name, args.install_id, contact_name=args.contact or '',
+                          phone=args.phone or '', plan_id=plan_id, perpetual=bool(args.perpetual))
+    print(f"Bar agregado: {bar['id']} ({args.name})")
+
+
+def cmd_plan_add(args):
+    price = service.parse_amount(args.price)
+    if price is None:
+        raise Fail('Falta el precio. Usa --price, por ejemplo --price 1500.')
+    conn = open_db()
+    plan = service.add_plan(conn, args.name, args.months, price)
+    print(f"Plan agregado: {plan['name']} ({plan['months']} meses, {money(plan['price_cents'])})")
+
+
+def money(cents):
+    whole, frac = divmod(cents, 100)
+    return f'${whole:,}' + (f'.{frac:02d}' if frac else '')
+
+
+def cmd_plan_list(args):
+    conn = open_db()
+    plans = service.list_plans(conn, include_inactive=True)
+    if not plans:
+        print('No hay planes. Crea uno con: billar-license plan add NOMBRE --months N --price X')
+    for p in plans:
+        state = 'activo' if p['active'] else 'desactivado'
+        print(f"{p['name']} | {p['months']} meses | {money(p['price_cents'])} | {state}")
+    return 0
+
+
+def cmd_bar_set_install(args):
+    conn = open_db()
+    service.set_install(conn, args.bar_id, args.install_id)
+    print(f'Nuevo install id para {args.bar_id}. Ahora ejecuta: billar-license issue {args.bar_id}')
+
+
+def cmd_paid(args):
+    amount = service.parse_amount(args.amount)
+    service.load_private_key()  # falla antes de registrar nada si la llave no sirve
+    conn = open_db()
+    bar = service.get_bar(conn, args.bar_id)
+    if bar['perpetual']:
+        raise Fail('Este bar es sin vencimiento: no lleva pagos.')
+    if args.months is not None and (args.plan or args.quantity is not None):
+        raise Fail('Usa el plan (con --quantity) o --months, no los dos. '
+                   '--months es solo para un pago sin plan.')
+    if args.months is not None and args.months < 1:
+        raise Fail('--months debe ser 1 o más.')
+    plan_id = service.plan_by_name(conn, args.plan)['id'] if args.plan else None
+    res = service.pay_and_issue(conn, args.bar_id, plan_id=plan_id, quantity=1 if args.quantity is None else args.quantity, months=args.months,
+                                method=args.method, amount_cents=amount, note=args.note or '')
+    if not res['license']:  # el pago quedó guardado
+        print(f"ERROR: {res['sign_error']}", file=sys.stderr)
+        return 1
+    cents = res['payment']['amount_cents']
+    print(f"Monto: {money(cents)}" if cents is not None else 'Monto: sin monto registrado')
+    return finish(conn, args.bar_id, res['license'], args.no_publish)
+
+
+def cmd_issue(args):
+    service.load_private_key()
+    conn = open_db()
+    lic = service.issue_code(conn, args.bar_id)
+    return finish(conn, args.bar_id, lic, args.no_publish)
+
+
+def cmd_publish(args):
+    conn = open_db()
+    bar = service.get_bar(conn, args.bar_id)
+    if not bar['licenses']:
+        raise Fail('Este bar no tiene licencias emitidas.')
+    lic = bar['licenses'][0]  # la más reciente
+    print(lic['code'])
+    return 0 if publish(conn, lic['license_id']) else 1
+
+
+def cmd_list(args):
+    conn = open_db()
+    for b in sorted(service.list_bars(conn), key=lambda x: x['id']):
+        paid = 'sin vencimiento' if b['perpetual'] else (b['paid_until'] or '-')
+        last = b['last_payment']
+        last_txt = f"{last['date']} {last['method']}" if last else 'sin pagos'
+        print(f"{b['id']} | {b['name']} | pagado hasta: {paid} | etapa: {b['stage_label']} | último pago: {last_txt}")
+    return 0
+
+
+def cmd_web(args):
+    import secrets
+    import threading
+    import webbrowser
+    try:
+        from licadmin.web import create_app
+    except ImportError:
+        print('ERROR: falta Flask. Instala con: pip install -r scripts/license/requirements.txt',
+              file=sys.stderr)
+        return 1
+    from licadmin.store import db_path
+    app = create_app(db_path=db_path(), token=secrets.token_urlsafe(32), port=args.port)
+    url = f'http://127.0.0.1:{args.port}/'
+    print(f'Abre {url}')
+    sys.stdout.flush()
+    if not args.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    try:
+        app.run(host=args.host, port=args.port, debug=False, use_reloader=False)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog='billar-license', description='Licencias de BilliardBar POS')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('keygen').set_defaults(fn=cmd_keygen)
+
+    plan = sub.add_parser('plan')
+    psub = plan.add_subparsers(dest='pcmd', required=True)
+    pa = psub.add_parser('add')
+    pa.add_argument('name')
+    pa.add_argument('--months', type=int, required=True)
+    pa.add_argument('--price', required=True)
+    pa.set_defaults(fn=cmd_plan_add)
+    psub.add_parser('list').set_defaults(fn=cmd_plan_list)
+
+    bar = sub.add_parser('bar')
+    bsub = bar.add_subparsers(dest='bcmd', required=True)
+    a = bsub.add_parser('add')
+    a.add_argument('bar_id')
+    a.add_argument('--name', required=True)
+    a.add_argument('--install-id', required=True)
+    a.add_argument('--perpetual', action='store_true')
+    a.add_argument('--plan')
+    a.add_argument('--contact')
+    a.add_argument('--phone')
+    a.set_defaults(fn=cmd_bar_add)
+    s = bsub.add_parser('set-install')
+    s.add_argument('bar_id')
+    s.add_argument('install_id')
+    s.set_defaults(fn=cmd_bar_set_install)
+
+    pd = sub.add_parser('paid')
+    pd.add_argument('bar_id')
+    pd.add_argument('--months', type=int)
+    pd.add_argument('--quantity', type=int)
+    pd.add_argument('--method', required=True, choices=METHODS)
+    pd.add_argument('--note')
+    pd.add_argument('--amount')
+    pd.add_argument('--plan')
+    pd.add_argument('--no-publish', action='store_true')
+    pd.set_defaults(fn=cmd_paid)
+
+    i = sub.add_parser('issue')
+    i.add_argument('bar_id')
+    i.add_argument('--no-publish', action='store_true')
+    i.set_defaults(fn=cmd_issue)
+
+    pu = sub.add_parser('publish')
+    pu.add_argument('bar_id')
+    pu.set_defaults(fn=cmd_publish)
+
+    sub.add_parser('list').set_defaults(fn=cmd_list)
+
+    w = sub.add_parser('web')
+    w.add_argument('--host', default='127.0.0.1',
+                   help='Dirección donde escucha (solo cambia dentro de Docker: 0.0.0.0)')
+    w.add_argument('--port', type=int, default=8765)
+    w.add_argument('--no-browser', action='store_true')
+    w.set_defaults(fn=cmd_web)
+    return p
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        return args.fn(args) or 0
+    except Fail as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
