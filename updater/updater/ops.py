@@ -10,6 +10,7 @@ feed a decision (pull_release, open_counts, live_migration_versions), which
 raise OpsError so that a failed read can never look like "nothing open" or
 "no migrations".
 """
+import json
 import logging
 import os
 import re
@@ -40,6 +41,10 @@ REHEARSAL_SCRIPT = ("flask init-db && python seed.py && flask factory-finalize"
 
 LONG_TIMEOUT = 1800   # dumps, restores, the rehearsal
 SHORT_TIMEOUT = 120
+# License step: bounded so a hang cannot delay the update by more than ~2-3 minutes.
+LICENSE_EXEC_TIMEOUT = 30
+LICENSE_PULL_TIMEOUT = 90
+LICENSE_ERROR_CODES = ("LICENSE_INVALID", "LICENSE_OTHER_INSTALL", "LICENSE_OLDER")
 # telegram-bot (only checked when TELEGRAM_TOKEN is set): a bot that is
 # "restarting" is accepted while it has restarted fewer times than this.
 TELEGRAM_MAX_RESTARTS = 3
@@ -286,6 +291,80 @@ class Ops:
             raise
         finally:
             self.runner.run(["docker", "rm", "-f", cid], timeout=SHORT_TIMEOUT)
+
+    # ------------------------------------------------------------ license
+
+    def pull_license(self, install_id):
+        """Fetch this bar's license code from its license image. Returns the code
+        text, or None on any failure (no image, unauthorized, network). Never raises."""
+        try:
+            image = "%s/billar-pos-license:%s" % (self.registry, install_id)
+            code, out = self.runner.run(["docker", "pull", image], timeout=LICENSE_PULL_TIMEOUT)
+            if code != 0:
+                log.info("no license image %s: %s", image, _tail(out, 2))
+                return None
+            code, out = self.runner.run(["docker", "create", image, "noop"], timeout=LICENSE_EXEC_TIMEOUT)
+            lines = [l.strip() for l in out.splitlines() if l.strip()]
+            if code != 0 or not lines:
+                log.info("license image %s: docker create failed: %s", image, _tail(out, 2))
+                return None
+            cid = lines[-1]
+            tmp = tempfile.mkdtemp(prefix="bar-license-")
+            try:
+                dest = os.path.join(tmp, "code.txt")
+                code, out = self.runner.run(["docker", "cp", "%s:/license/code.txt" % cid, dest],
+                                            timeout=LICENSE_EXEC_TIMEOUT)
+                if code != 0 or not os.path.isfile(dest):
+                    log.info("license image %s: no code.txt: %s", image, _tail(out, 2))
+                    return None
+                with open(dest, "r", encoding="utf-8") as f:
+                    text = f.read().strip()
+                return text or None
+            finally:
+                shutil.rmtree(tmp, ignore_errors=True)
+                self.runner.run(["docker", "rm", "-f", cid], timeout=LICENSE_EXEC_TIMEOUT)
+        except Exception as e:
+            log.info("license pull failed: %s", type(e).__name__)
+            return None
+
+    def _backend_flask(self, *args):
+        return self.runner.run(self._compose("exec", "-T", "backend", "flask", *args),
+                               timeout=LICENSE_EXEC_TIMEOUT, stderr="separate")
+
+    def backend_license_info(self):
+        """Status JSON from `flask license-info`; {} when it cannot be read."""
+        code, out = self._backend_flask("license-info")
+        if code != 0:
+            return {}
+        try:
+            data = json.loads(out)
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def backend_install_id(self):
+        """The install id from `flask license-info --install-id`, or None."""
+        code, out = self._backend_flask("license-info", "--install-id")
+        lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
+        if code != 0 or not lines:
+            return None
+        return lines[-1]
+
+    def backend_license_apply(self, code_text):
+        """Apply a license code in the running backend. True on success. On failure
+        self.last_license_error holds the error code (LICENSE_INVALID, ...) or ''.
+        The code is one argv element, never through a shell. Nothing is restarted."""
+        self.last_license_error = ""
+        code, out = self._backend_flask("license-apply", code_text)
+        if code == 0:
+            return True
+        # On failure the Runner returns stdout (the error code) followed by
+        # stderr, so find the code on any line.
+        for line in (out or "").splitlines():
+            if line.strip() in LICENSE_ERROR_CODES:
+                self.last_license_error = line.strip()
+                break
+        return False
 
     # ------------------------------------------------------------ DB reads
 

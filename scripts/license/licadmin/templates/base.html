@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Licencias{% endblock %}{% if test_mode %} · PRUEBA{% endif %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% set ep = request.endpoint or '' %}
+<header class="topbar">
+<div class="topbar-inner">
+<a class="brand" href="{{ url_for('index') }}"><span class="brand-mark" aria-hidden="true">8</span>Licencias</a>
+<nav class="nav" aria-label="Menú">
+<a href="{{ url_for('index') }}" class="{{ 'active' if ep == 'index' or ep.startswith('bar_') or ep.startswith('license_') }}"{% if ep == 'index' %} aria-current="page"{% endif %}>Bares</a>
+<a href="{{ url_for('plans_list') }}" class="{{ 'active' if ep.startswith('plan') }}"{% if ep == 'plans_list' %} aria-current="page"{% endif %}>Planes</a>
+</nav>
+<div class="topbar-right">
+{% if test_mode %}<span class="chip test" title="Datos de prueba: nada se publica en GitHub">PRUEBA</span>{% endif %}
+{% if backup_state == 'dirty' %}<form method="post" action="{{ url_for('backup_now') }}" class="backup-form">
+<input type="hidden" name="csrf" value="{{ csrf }}"><span class="chip unsaved">● Cambios sin respaldar</span> <button class="btn primary">Respaldar</button></form>
+{% elif backup_state == 'clean' %}<span class="chip saved">✓ Respaldado</span>{% endif %}
+</div>
+</div>
+</header>
+<main>
+{% if token_missing %}<p class="error">Sin token de GitHub: no se puede publicar ni respaldar. Ver docs/DEPLOY-LICENSING.md.</p>{% endif %}
+{% if export_error %}<p class="error">No se pudo escribir registry-export.json: {{ export_error }}</p>{% endif %}
+{% if backup_result %}<div class="{{ 'notice' if backup_result.ok else 'error' }}">{{ backup_result.text }}{% if backup_result.detail %}<pre>{{ backup_result.detail }}</pre>{% endif %}</div>{% endif %}
+{% if backup_state == 'no-git' %}<p class="error">Sin respaldo: la carpeta de licencias no es un repositorio git (ver docs/DEPLOY-LICENSING.md).</p>
+{% elif backup_state == 'error' %}<p class="error">Sin respaldo: no se pudo revisar git.</p>{% endif %}
+{% if not_found %}<div class="card"><h1>No se encontró la página</h1><p class="below"><a href="{{ url_for('index') }}">Volver a la lista de bares</a></p></div>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

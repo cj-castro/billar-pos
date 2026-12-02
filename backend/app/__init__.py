@@ -57,6 +57,7 @@ def create_app(config_class=Config):
     from .api.promotions import promotions_bp
     from .api.analytics import analytics_bp
     from .api.home import home_bp
+    from .api.license import license_bp, license_guard
 
     app.register_blueprint(auth_bp,          url_prefix='/api/v1/auth')
     app.register_blueprint(resources_bp,     url_prefix='/api/v1/resources')
@@ -75,6 +76,19 @@ def create_app(config_class=Config):
     app.register_blueprint(promotions_bp,    url_prefix='/api/v1/promotions')
     app.register_blueprint(analytics_bp,     url_prefix='/api/v1/analytics')
     app.register_blueprint(home_bp,          url_prefix='/api/v1/home')
+    app.register_blueprint(license_bp,       url_prefix='/api/v1/license')
+
+    # License enforcement (read-only / locked). No switch turns it off: see
+    # app/api/license.py for what each stage refuses and what stays allowed.
+    app.before_request(license_guard)
+
+    # A release without the owner's public key cannot verify any code: every
+    # install would count as unlicensed and restart its activation. Say so
+    # loudly, but never fail startup (a paying bar must keep working).
+    from .services import license_key
+    if not license_key.PUBLIC_KEYS:
+        logging.getLogger(__name__).error(
+            'license: no public key configured; every install will be unlicensed')
 
     from .sockets import events  # noqa: F401
 
@@ -883,6 +897,37 @@ def create_app(config_class=Config):
         db.session.commit()
         print(f"factory-finalize: credentials set from environment for {len(done)} account(s): "
               f"{', '.join(sorted(done))}")
+
+    # ── CLI: license (the updater parses this output) ────────────────────────
+    @app.cli.command('license-info')
+    @click.option('--install-id', 'only_install_id', is_flag=True,
+                  help='Print only this install id.')
+    def license_info(only_install_id):
+        """Print this install's license status as JSON (or only its install id)."""
+        import json
+        from .services import license_svc
+        if only_install_id:
+            click.echo(license_svc.install_id())
+            return
+        click.echo(json.dumps(license_svc.status(), sort_keys=True))
+
+    @app.cli.command('license-apply')
+    @click.argument('code')
+    def license_apply(code):
+        """Apply a license code. Exit 0 + status JSON, or exit 1 with the error code as the last line."""
+        import json
+        from .services import license_svc
+        try:
+            result = license_svc.apply(code)
+        except license_svc.LicenseError as exc:
+            click.echo(f'license-apply: refused ({exc})', err=True)
+            click.echo(exc.code)
+            raise SystemExit(1)
+        except Exception as exc:                         # noqa: BLE001
+            click.echo(f'license-apply: failed ({exc.__class__.__name__}: {exc})', err=True)
+            click.echo('LICENSE_ERROR')
+            raise SystemExit(1)
+        click.echo(json.dumps(result, sort_keys=True))
 
     @app.cli.command('restate-costs')
     @click.option('--dry-run', is_flag=True, help='Report what would change without writing.')

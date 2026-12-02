@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Nuevo plan' if mode == 'new' else 'Editar plan' }}{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('plans_list') }}">Planes</a> › {{ 'Nuevo plan' if mode == 'new' else plan.name }}</div>
+<div class="page-head"><div><h1>{{ 'Nuevo plan' if mode == 'new' else 'Editar plan: ' ~ plan.name }}</h1></div></div>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" class="stack card form-card">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="field"><label for="name">Nombre</label>
+<input name="name" id="name" value="{{ v.name or '' }}" maxlength="40" placeholder="Mensual" required></div>
+<div class="two">
+<div class="field"><label for="months">Meses que cubre</label>
+<input name="months" id="months" type="number" min="1" max="36" value="{{ v.months or '' }}" required>
+<span class="hint">De 1 a 36.</span></div>
+<div class="field"><label for="price">Precio</label>
+<div class="money-input"><span aria-hidden="true">$</span><input name="price" id="price" inputmode="decimal" value="{{ v.price or '' }}" placeholder="1,500" required></div></div>
+</div>
+<div class="form-actions">
+<button class="btn primary">Guardar</button>
+<a class="btn" href="{{ url_for('plans_list') }}">Cancelar</a>
+</div>
+</form>
+{% endblock %}

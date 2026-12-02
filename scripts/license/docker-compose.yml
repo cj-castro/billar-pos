@@ -1,0 +1,22 @@
+# Página de licencias en Docker. Uso (desde cualquier carpeta):
+#   docker compose -f /Users/cjcastro/devops/billar-pos/scripts/license/docker-compose.yml up -d --build
+#   docker compose -f /Users/cjcastro/devops/billar-pos/scripts/license/docker-compose.yml down
+# Abre http://127.0.0.1:8765/  (el puerto solo se publica en 127.0.0.1)
+name: licencias
+services:
+  licencias:
+    build:
+      context: ../..
+      dockerfile: scripts/license/Dockerfile
+    image: billar-license-admin:local
+    restart: "no"
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      BILLAR_LICENSE_KEY: /keys/private.pem
+      BILLAR_LICENSE_DB: /data/licenses.db
+      TZ: America/Mexico_City
+    volumes:
+      - ${HOME}/.billar-license:/keys:ro
+      - ${HOME}/billar-licenses:/data
+      - /var/run/docker.sock:/var/run/docker.sock

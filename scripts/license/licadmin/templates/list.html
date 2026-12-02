@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}Bares{% endblock %}
+{% block content %}
+<div class="page-head">
+<div><h1>Bares</h1></div>
+<a class="btn primary" href="{{ url_for('bar_new') }}">+ Nuevo bar</a>
+</div>
+{% set live = bars | rejectattr('archived') | list %}
+{% if live %}
+{% set n_bad = live | selectattr('stage', 'in', ['locked', 'read_only', 'grace', 'none']) | list | length %}
+{% set n_warn = live | selectattr('stage', 'equalto', 'warning') | list | length %}
+{% set n_ok = live | selectattr('stage', 'equalto', 'ok') | list | length %}
+<div class="stats">
+<div class="stat {{ 'bad' if n_bad }}"><div class="n">{{ n_bad }}</div><div class="l">Necesitan atención</div></div>
+<div class="stat {{ 'warn' if n_warn }}"><div class="n">{{ n_warn }}</div><div class="l">Vencen pronto</div></div>
+<div class="stat ok"><div class="n">{{ n_ok }}</div><div class="l">Al día</div></div>
+<div class="stat"><div class="n">{{ live | length }}</div><div class="l">Bares activos</div></div>
+</div>
+{% endif %}
+<div class="card flush">
+<div class="table-wrap">
+<table>
+<thead><tr><th>Bar</th><th class="hide-sm">Plan</th><th>Pagado hasta</th><th>Estado</th><th class="hide-sm">Último pago</th></tr></thead>
+<tbody>
+{% for b in bars %}
+<tr class="rowlink">
+<td><a class="name" href="{{ url_for('bar_detail', bar_id=b.id) }}">{{ b.name }}</a>
+{% if b.archived %}<span class="tag">archivado</span>{% endif %}
+{% if b.needs_code %}<span class="tag red">pago sin código</span>{% endif %}</td>
+<td class="hide-sm">{{ b.plan_name or '—' }}</td>
+<td>{% if b.perpetual %}sin vencimiento{% elif b.paid_until %}<time datetime="{{ b.paid_until }}">{{ b.paid_until | fecha }}</time><span class="sub">{{ b.paid_until | vence }}</span>{% else %}—{% endif %}</td>
+<td><span class="pill {{ b.stage }}">{{ 'al día' if b.stage == 'ok' else b.stage_label }}</span></td>
+<td class="hide-sm">{{ b.last_payment | lastpay }}</td>
+</tr>
+{% else %}
+<tr><td colspan="5" class="empty">Todavía no hay bares. <a href="{{ url_for('bar_new') }}">Agrega el primero</a>.</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+</div>
+<p class="below">{% if show_archived %}<a href="{{ url_for('index') }}">Ocultar archivados</a>
+{% else %}<a href="{{ url_for('index', archivados=1) }}">Ver archivados</a>{% endif %}</p>
+{% block list_footer %}{% endblock %}
+{% endblock %}

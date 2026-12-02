@@ -1,0 +1,4 @@
+{
+  "comment": "Signed with the OWNER's real key for a dummy install that never exists (bar_id release-check, install_id 00000000-0000-4000-8000-000000000000). paid_until 2000-01-01, so it unlocks nothing. If the owner rotates keys, re-sign it with billar-license (see docs/DEPLOY-LICENSING.md) or test_license_core fails, which is the point.",
+  "code": "BPL1.eyJiYXJfaWQiOiJyZWxlYXNlLWNoZWNrIiwiYmFyX25hbWUiOiJSZWxlYXNlIGNoZWNrIiwiZ3JhY2VfZGF5cyI6MTQsImluc3RhbGxfaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDAiLCJpc3N1ZWRfYXQiOiIyMDI2LTEyLTAxVDIxOjQwOjU5WiIsImxpY2Vuc2VfaWQiOiIwMjI3Mjk0YmJmZGU0YTYzOGE5MGExNmNkZGUyNjY0YSIsInBhaWRfdW50aWwiOiIyMDAwLTAxLTAxIiwicGxhbiI6InN0YW5kYXJkIiwicmVhZG9ubHlfZGF5cyI6MzAsInYiOjF9._aJ4tV8te1SfmXuwd3H3RStZXxmObFMiFRkbzGvnUZF0qlTLT9HtWM1iSq_4og42vehNUIDXQx5_ZObo4i1QDQ"
+}

@@ -109,6 +109,12 @@ UPDATE users
    SET password_hash = 'FACTORY_TEMPLATE_AWAITING_RESET',
        pin_hash      = NULL;
 
+-- Licensing: a new bar must never inherit Bola 8's license or install id. This
+-- drops every license.* setting (install id, license code, first-unlicensed
+-- date, max-seen date). The new machine creates its own install id on first
+-- boot and starts its 14-day activation period from zero.
+DELETE FROM settings WHERE key LIKE 'license.%';
+
 INSERT INTO settings (key, value)
 VALUES ('factory_template.pending_credential_reset', 'true')
 ON CONFLICT (key) DO UPDATE SET value = 'true';
@@ -125,6 +131,9 @@ BEGIN
 
     SELECT count(*) INTO n FROM inventory_items WHERE stock_quantity <> 0;
     IF n <> 0 THEN RAISE EXCEPTION 'factory: % items still hold stock', n; END IF;
+
+    SELECT count(*) INTO n FROM settings WHERE key LIKE 'license.%';
+    IF n <> 0 THEN RAISE EXCEPTION 'factory: % license settings survived', n; END IF;
 
     SELECT count(*) INTO n FROM users WHERE password_hash <> 'FACTORY_TEMPLATE_AWAITING_RESET';
     IF n <> 0 THEN RAISE EXCEPTION 'factory: % users kept a usable password', n; END IF;

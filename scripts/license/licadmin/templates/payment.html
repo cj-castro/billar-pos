@@ -1,0 +1,46 @@
+{% extends 'base.html' %}
+{% block title %}Registrar pago{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('index') }}">Bares</a> › <a href="{{ url_for('bar_detail', bar_id=bar.id) }}">{{ bar.name }}</a> › Registrar pago</div>
+<div class="page-head"><div><h1>Registrar pago</h1></div></div>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="{{ url_for('bar_payment', bar_id=bar.id) }}" class="stack card form-card">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="nonce" value="{{ nonce }}">
+<p class="summary-box"><strong>{{ bar.name }}</strong> · Pagado hasta ahora: {% if bar.paid_until %}<time datetime="{{ bar.paid_until }}">{{ bar.paid_until | fecha }}</time>{% else %}—{% endif %}</p>
+{% if plans %}
+<div class="two">
+<div class="field"><label for="plan-select">Plan</label>
+<select name="plan_id" id="plan-select">
+<option value="" {% if not v.plan_id %}selected{% endif %}>— sin plan —</option>
+{% for p in plans %}<option value="{{ p.id }}" data-months="{{ p.months }}" data-price="{{ p.price_cents }}" {% if v.plan_id == p.id|string %}selected{% endif %}>{{ p.name }} · {{ p.months }} {{ 'mes' if p.months == 1 else 'meses' }} · {{ p.price_cents | money }}{% if not p.active %} (desactivado){% endif %}</option>{% endfor %}
+</select>
+<span class="hint" id="plan-months">Cubre: <strong id="months-info">{% if shown_months %}{{ shown_months }} {{ 'mes' if shown_months == 1 else 'meses' }}{% else %}—{% endif %}</strong></span></div>
+<div class="field"><label for="cantidad">Cantidad</label>
+<input name="cantidad" id="cantidad" type="number" min="1" value="{{ v.cantidad or '1' }}" required>
+<span class="hint">Cuántos periodos del plan paga.</span></div>
+</div>
+{% else %}
+<input type="hidden" name="plan_id" value=""><input type="hidden" name="cantidad" value="1">
+<p class="notice">Todavía no hay planes: <a href="{{ url_for('plans_list') }}">crea un plan en Planes</a>, o escribe los meses a mano.</p>
+{% endif %}
+<div class="field" id="manual-months"><label for="months">Meses{% if plans %} (solo si no eliges plan){% endif %}</label>
+<input name="months" id="months" type="number" min="1" value="{{ v.months or '1' }}"></div>
+<div class="two">
+<div class="field"><label for="method">Método</label>
+<select name="method" id="method">
+{% for m in methods %}<option value="{{ m }}" {% if v.method == m %}selected{% endif %}>{{ m | metodo | capitalize if m != 'oxxo' else 'OXXO' }}</option>{% endfor %}
+</select></div>
+<div class="field"><label for="amount">Monto (opcional)</label>
+<div class="money-input"><span aria-hidden="true">$</span><input name="amount" id="amount" inputmode="decimal" value="{{ v.amount or '' }}" placeholder="{{ (shown_price | amounttext) if shown_price is not none else '1,500' }}"></div>
+<span class="hint">Vacío: se cobra el precio del plan por la cantidad.</span></div>
+</div>
+<div class="field"><label for="note">Nota</label>
+<input name="note" id="note" value="{{ v.note or '' }}" placeholder="Ej. transferencia BBVA, folio 1234"></div>
+<div class="form-actions">
+<button class="btn primary big">Registrar pago y emitir código</button>
+<a class="btn big" href="{{ url_for('bar_detail', bar_id=bar.id) }}">Cancelar</a>
+</div>
+</form>
+<script src="{{ url_for('static', filename='payment.js') }}"></script>
+{% endblock %}

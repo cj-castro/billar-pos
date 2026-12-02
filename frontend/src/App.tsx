@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from './stores/authStore'
 import LoginPage from './pages/LoginPage'
 import FloorMapPage from './pages/FloorMapPage'
@@ -17,6 +17,9 @@ import TableManagementPage from './pages/manager/TableManagementPage'
 import SettingsPage from './pages/manager/SettingsPage'
 import ModifiersPage from './pages/manager/ModifiersPage'
 import PromotionsPage from './pages/manager/PromotionsPage'
+import LicenseBanner from './components/LicenseBanner'
+import LicenseLockPage from './pages/LicenseLockPage'
+import { useLicense } from './components/LicenseSettings'
 import { SocketProvider } from './hooks/useSocket'
 
 function RequireAuth({ children, roles }: { children: React.ReactNode; roles?: string[] }) {
@@ -28,9 +31,16 @@ function RequireAuth({ children, roles }: { children: React.ReactNode; roles?: s
 
 export default function App() {
   const user = useAuthStore((s) => s.user)
+  const { pathname } = useLocation()
+  // The license query only runs when logged in; a locked install shows the lock page everywhere but /login.
+  const { data: lic } = useLicense(!!user)
+  if (user && lic?.stage === 'locked' && pathname !== '/login') {
+    return <LicenseLockPage />
+  }
 
   return (
     <SocketProvider>
+      {pathname !== '/login' && <LicenseBanner />}
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/floor" element={<RequireAuth><FloorMapPage /></RequireAuth>} />

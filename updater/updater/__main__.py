@@ -97,6 +97,14 @@ def make_ops():
     return Ops(Runner())
 
 
+def license_step(ops, env, send, force=False):
+    """Nightly license fetch, before the update attempt. Never raises."""
+    try:
+        run.sync_license(ops, env, STATE_PATH, send, force=force)
+    except Exception as e:
+        log.warning("license step failed (ignored): %s", redact(repr(e), env))
+
+
 def cmd_status(env):
     tz = run.local_tz(env)
     st = run._load_state(STATE_PATH)
@@ -138,8 +146,10 @@ def cmd_run_now(env, force=False):
     report = {}
     try:
         with run.run_lock(LOCK_PATH, wait=False):
-            outcome = run.run_update(make_ops(), env, STATE_PATH, datetime.now(tz),
-                                     make_notifier(env, echo=True), report=report, force=force,
+            ops, send = make_ops(), make_notifier(env, echo=True)
+            license_step(ops, env, send, force=True)   # run-now: explicit owner action
+            outcome = run.run_update(ops, env, STATE_PATH, datetime.now(tz),
+                                     send, report=report, force=force,
                                      now_fn=lambda: datetime.now(tz))
     except run.Busy:
         print("another update run is in progress; try again later")
@@ -164,7 +174,9 @@ def cmd_daemon(env):
     def run_once(now):
         with run.run_lock(LOCK_PATH, wait=True):
             report = {}
-            outcome = run.run_update(make_ops(), env, STATE_PATH, now, send, report=report, now_fn=now_fn)
+            ops = make_ops()
+            license_step(ops, env, send)
+            outcome = run.run_update(ops, env, STATE_PATH, now, send, report=report, now_fn=now_fn)
             return outcome, report.get("message")
 
     def resume_pending():
