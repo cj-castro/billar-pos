@@ -10,6 +10,7 @@ COMMITS. Refuses to run unless DATABASE_URL names a database containing
         billar-pos-backend -m tests.test_ticket_lookup
 """
 import os
+import secrets
 import sys
 import uuid
 from pathlib import Path
@@ -60,7 +61,7 @@ with app.app_context():
     old_admin_pin_hash = adm.pin_hash
     adm.set_pin(OPIN)
     mgr = User(username='lookup_test_manager', name='Gerente Lookup', role='MANAGER', is_active=True)
-    mgr.set_password('x-not-used')
+    mgr.set_password(secrets.token_urlsafe(16))  # throwaway scratch-DB user
     mgr.set_pin(MPIN)
     db.session.add(mgr)
     db.session.commit()
