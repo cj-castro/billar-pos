@@ -9,6 +9,7 @@ COMMITS. Refuses to run unless DATABASE_URL names a database containing
         billar-pos-backend -m tests.test_cash_entries
 """
 import os
+import secrets
 import sys
 import uuid
 from decimal import Decimal
@@ -64,7 +65,7 @@ def token(user, role):
 
 def make_user(role, pin, active=True):
     u = User(username='ce_' + uuid.uuid4().hex[:10], name='CE ' + role, role=role, is_active=active)
-    u.set_password('x')
+    u.set_password(secrets.token_urlsafe(16))  # throwaway scratch-DB user
     u.set_pin(pin)
     db.session.add(u)
     db.session.commit()
