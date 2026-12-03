@@ -167,8 +167,9 @@ export default function KitchenQueuePage() {
 
   const handlePrint = async (itemId: string) => {
     try {
-      await client.post(`/queue/${itemId}/print`)
-      toast.success('✅ Comanda enviada a imprimir')
+      const res = await client.post(`/queue/${itemId}/print`)
+      if (res.data?.skipped) toast(t('receiptPreview.chitSkipped'))
+      else toast.success('✅ Comanda enviada a imprimir')
     } catch {
       toast.error('Error al imprimir')
     }

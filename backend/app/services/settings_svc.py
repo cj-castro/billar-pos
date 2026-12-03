@@ -15,6 +15,11 @@ _TRUTHY = {'1', 'true', 't', 'yes', 'y', 'on'}
 # moment this ships.
 PRINT_BAR_TICKETS = 'print_bar_tickets'
 
+# Owner setting "Impresora / Pantalla". 'printer' (default) sends receipts and
+# chits to the thermal printer; 'screen' shows the receipt on screen instead
+# and nothing reaches the print agent (demos, bars without a printer).
+PRINT_MODE = 'printing.mode'
+
 
 def get_bool(key: str, default: bool = False) -> bool:
     try:
@@ -45,12 +50,31 @@ def get_int(key: str, default: int = 0) -> int:
         return default
 
 
+def get_str(key: str, default: str = '') -> str:
+    """Text setting; a missing, blank or unreachable row gives `default`."""
+    try:
+        row = Setting.query.get(key)
+    except Exception:
+        return default
+    if row is None or row.value is None or str(row.value).strip() == '':
+        return default
+    return str(row.value).strip()
+
+
+def print_mode() -> str:
+    """'screen' or 'printer'. Anything unknown counts as 'printer'."""
+    return 'screen' if get_str(PRINT_MODE, 'printer').lower() == 'screen' else 'printer'
+
+
 def should_print(routing_dest: str) -> bool:
     """Is the thermal printer allowed to receive chits for this destination?
 
     KITCHEN always prints. BAR is gated on print_bar_tickets so a manager can
-    turn the bar printer on or off without a deploy.
+    turn the bar printer on or off without a deploy. In screen mode nothing
+    prints, whatever the destination.
     """
+    if print_mode() == 'screen':
+        return False
     if (routing_dest or '').upper() != 'BAR':
         return True
     return get_bool(PRINT_BAR_TICKETS, False)

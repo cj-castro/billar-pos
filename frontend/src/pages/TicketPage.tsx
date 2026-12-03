@@ -20,6 +20,7 @@ import { useTimer } from '../hooks/useTimer'
 import { useEscKey } from '../hooks/useEscKey'
 import { useSocket } from '../hooks/useSocket'
 import client from '../api/client'
+import { handlePrintResponse } from '../utils/printResult'
 import toast from 'react-hot-toast'
 import {
   getPendingJob, storePendingJob, removePendingJob,
@@ -288,16 +289,17 @@ export default function TicketPage() {
         `/tickets/${ticketId}/print${unpaid ? '?unpaid=true' : ''}`,
         pending ? { job_id: pending.job_id } : {},
       )
-      const jobId: string = res.data?.job_id
       removePendingJob(ticketId)
-      markPrinted(ticketId)
       setReprintBannerKey((k) => k + 1)
+      const shownOnScreen = handlePrintResponse(res.data, ticketId, { unpaid })
+      markPrinted(ticketId)
+      if (shownOnScreen) return
       toast.success('Enviado a impresora')
     } catch (err: any) {
       const jobId: string | undefined = err.response?.data?.job_id
       const msg = err.response?.data?.error || 'No se pudo imprimir'
       if (jobId) {
-        storePendingJob({ job_id: jobId, ticketId, type: 'RECEIPT', timestamp: Date.now() })
+        storePendingJob({ job_id: jobId, ticketId, type: 'RECEIPT', timestamp: Date.now(), unpaid })
         setReprintBannerKey((k) => k + 1)
       }
       toast.error(msg)
@@ -307,6 +309,7 @@ export default function TicketPage() {
   const handleReprint = async (ticketId: string, managerId: string) => {
     try {
       const res = await client.post(`/tickets/${ticketId}/reprint`, { manager_id: managerId })
+      if (handlePrintResponse(res.data, ticketId, { reprint: true })) return
       markPrinted(ticketId)
       toast.success('Reimpresión enviada')
     } catch (err: any) {
@@ -1114,7 +1117,10 @@ export default function TicketPage() {
 
         {ticket.status === 'CLOSED' && (
           <div className="bg-slate-800 rounded-xl p-5 text-center space-y-3">
-            <div className="text-green-400 font-bold text-xl">✓ {t('ticket.status.closed')}</div>
+            <div className="text-green-400 font-bold text-xl">
+              ✓ {t('ticket.status.closed')}
+              {ticket.code && <span className="ml-2 text-sm font-mono text-slate-400">#{ticket.code}</span>}
+            </div>
             <div className="text-slate-300">
               {ticket.payment_type === 'CASH' ? '💵 Efectivo' : ticket.payment_type === 'EXTERNAL' ? `🛵 ${t('delivery.paidExternal', { app: deliveryAppName })}` : '💳 Tarjeta'} &nbsp;·&nbsp;
               <span className="font-bold text-sky-400">{cents(ticket.total_cents)}</span>
@@ -1150,13 +1156,16 @@ export default function TicketPage() {
                 🔄 Reimprimir (PIN)
               </button>
             )}
-            {isManager && (
+            {isManager && ticket.can_edit_payment && (
               <button
                 onClick={() => setShowEditPayment(true)}
                 className="w-full py-2.5 bg-amber-700 hover:bg-amber-600 rounded-xl font-bold text-sm flex items-center justify-center gap-2"
               >
                 ✏️ Editar Pago (PIN)
               </button>
+            )}
+            {isManager && !ticket.can_edit_payment && (
+              <div className="text-xs text-slate-400 text-center">{t('ticketLookup.ownerOnly')}</div>
             )}
           </div>
         )}

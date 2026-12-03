@@ -7,6 +7,7 @@ from app.models.cash_session import CashEntry, CashEnvelope, CashSession, Expens
 from app.models.ticket import Ticket
 from app.models.resource import Resource
 from app.services import audit_svc, cash_count_svc, cash_entry_svc, cash_handoff_svc
+from app.services.ticket_lookup_svc import receipt_code, can_edit_payment
 from app.services.cash_count_svc import CountError
 
 cash_bp = Blueprint('cash', __name__)
@@ -527,7 +528,13 @@ def list_session_tickets():
         Ticket.status == 'CLOSED',
         Ticket.closed_at >= session.opened_at,
     ).order_by(Ticket.closed_at.desc()).all()
-    rows = [_ticket_summary(t) for t in tickets]
+    role = get_jwt().get('role')
+    rows = []
+    for t in tickets:
+        row = _ticket_summary(t)
+        # Not money, so it stays in blind mode too.
+        row['can_edit_payment'] = can_edit_payment(t, role, session=session)
+        rows.append(row)
     if _is_blind(session):
         # Per-ticket amounts + payment method would let the expected cash be
         # rebuilt by hand, defeating the blind count.
@@ -539,6 +546,7 @@ def list_session_tickets():
 def _ticket_summary(t: Ticket):
     return {
         'id': t.id,
+        'code': receipt_code(t.id),
         'customer_name': t.customer_name,
         'resource_code': t.resource.code if t.resource else None,
         'resource_type': t.resource.type if t.resource else None,

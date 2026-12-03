@@ -21,7 +21,7 @@ from app.models.menu import MenuItem
 from app.models.inventory import InventoryItem, SaleItemCost
 from app.models.promotion import Promotion, TicketPromoDecision
 from app.models.waiting_list import WaitingListEntry
-from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, settings_svc
+from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, receipt_layout_svc, settings_svc, ticket_lookup_svc, venue_svc
 from app.config import Config
 from app.services.venue_svc import bar_tz
 
@@ -301,6 +301,40 @@ def open_ticket():
     return jsonify(ticket.to_dict()), 201
 
 
+@tickets_bp.route('/lookup', methods=['GET'])
+@jwt_required()
+@limiter.limit("30 per minute")
+def ticket_lookup():
+    """Find tickets by the 6-character code printed on the receipt (MANAGER or ADMIN)."""
+    role = get_jwt().get('role')
+    if role not in ('MANAGER', 'ADMIN'):
+        return jsonify({'error': 'FORBIDDEN', 'message': 'Solo gerente o dueño puede buscar tickets.'}), 403
+    code = ticket_lookup_svc.normalize_code(request.args.get('code'))
+    if code is None:
+        return jsonify({'error': 'INVALID_CODE',
+                        'message': 'El código son 6 letras o números del recibo, ej. 3FA9C2.'}), 422
+    session = ticket_lookup_svc.current_session()
+    rows = []
+    for t in ticket_lookup_svc.find_by_code(code):
+        rows.append({
+            'id': t.id,
+            'code': ticket_lookup_svc.receipt_code(t.id),
+            'status': t.status,
+            'resource_code': t.resource.code if t.resource else None,
+            'customer_name': t.customer_name,
+            'opened_at': t.opened_at.isoformat() if t.opened_at else None,
+            'closed_at': t.closed_at.isoformat() if t.closed_at else None,
+            'total_cents': t.total_cents,
+            'payment_type': t.payment_type,
+            'payment_type_2': t.payment_type_2,
+            'tip_cents': t.tip_cents or 0,
+            'edited_after_close': t.edited_after_close or False,
+            'in_current_session': ticket_lookup_svc.in_current_session(t, session),
+            'can_edit_payment': ticket_lookup_svc.can_edit_payment(t, role, session),
+        })
+    return jsonify(rows)
+
+
 @tickets_bp.route('/<ticket_id>', methods=['GET'])
 @jwt_required()
 def get_ticket(ticket_id):
@@ -316,6 +350,8 @@ def get_ticket(ticket_id):
         d['available_promotions'] = []
     # So the ticket screen never has to call an owner-only loyalty route.
     d['loyalty_enabled'] = loyalty_svc.is_enabled()
+    d['code'] = ticket_lookup_svc.receipt_code(ticket.id)
+    d['can_edit_payment'] = ticket_lookup_svc.can_edit_payment(ticket, get_jwt().get('role'))
     return jsonify(d)
 
 
@@ -578,7 +614,7 @@ def add_item(ticket_id):
     else:
         # Validation log – confirms the bar print skip is working
         current_app.logger.info(
-            f'BAR CHIT SKIPPED (no print): item={line_item.id} name={menu_item.name} ticket={ticket_id}'
+            f'{line_item.routing_dest} CHIT SKIPPED (printing off): item={line_item.id} name={menu_item.name} ticket={ticket_id}'
         )
     return jsonify({**line_item.to_dict(), 'ticket_version': ticket.version}), 201
 
@@ -1500,6 +1536,13 @@ def edit_payment(ticket_id):
         return jsonify({'error': 'REASON_REQUIRED',
                         'message': 'Razón requerida para editar un ticket cerrado.'}), 422
 
+    # Tickets of a closed register are owner-only. Decided by the JWT role,
+    # before the PIN is looked at, so typing the owner's PIN does not help.
+    peek = Ticket.query.get_or_404(ticket_id)
+    if peek.status == 'CLOSED' and not ticket_lookup_svc.can_edit_payment(peek, claims.get('role')):
+        return jsonify({'error': 'OWNER_ONLY_CLOSED_SESSION',
+                        'message': 'Este ticket es de una caja ya cerrada. Solo el dueño puede editar su pago.'}), 403
+
     manager = verify_manager_pin(pin)
     if not manager:
         audit_svc.log(user_id, 'TICKET_EDIT_PAYMENT_BAD_PIN', 'ticket', ticket_id,
@@ -1507,10 +1550,21 @@ def edit_payment(ticket_id):
         db.session.commit()
         return jsonify({'error': 'INVALID_PIN', 'message': 'PIN incorrecto'}), 401
 
-    ticket = Ticket.query.with_for_update().get_or_404(ticket_id)
+    # populate_existing: the unlocked peek above cached this row in the session;
+    # without it the FOR UPDATE reload would hand back that stale object.
+    ticket = Ticket.query.with_for_update().populate_existing().get_or_404(ticket_id)
     if ticket.status != 'CLOSED':
         return jsonify({'error': 'TICKET_NOT_CLOSED',
                         'message': 'Sólo tickets cerrados pueden editarse con esta vía. Usa "Reabrir" para tickets abiertos.'}), 409
+    # Re-check the owner-only rule on the locked row. The early check above ran
+    # without locks: the ticket may have closed, or the register may have been
+    # closed, since. Lock order is ticket, then register row (shared); close_session
+    # locks no ticket, so this cannot deadlock.
+    if not ticket_lookup_svc.can_edit_payment(ticket, claims.get('role'),
+                                              session=ticket_lookup_svc.current_session_locked()):
+        db.session.rollback()
+        return jsonify({'error': 'OWNER_ONLY_CLOSED_SESSION',
+                        'message': 'Este ticket es de una caja ya cerrada. Solo el dueño puede editar su pago.'}), 403
 
     before = {}
     after = {}
@@ -1608,7 +1662,8 @@ def reopen_ticket(ticket_id):
         return jsonify({
             'error': 'CASH_SESSION_CLOSED',
             'message': ('Este ticket pertenece a un corte de caja ya cerrado. '
-                        'Usa "Editar pago" para corregirlo sin alterar el corte.'),
+                        'Usa "Editar pago" para corregirlo sin alterar el corte. '
+                        'Si la caja ya cerró, pídele al dueño que lo corrija con "Editar pago".'),
             'cash_session_id': owning_session.id,
         }), 409
 
@@ -1908,6 +1963,19 @@ def _print_payload(ticket) -> dict:
     return payload
 
 
+@tickets_bp.route('/<ticket_id>/receipt-preview', methods=['GET'])
+@jwt_required()
+def receipt_preview(ticket_id):
+    """The receipt as the 58 mm printer prints it, as styled text lines, so the
+    screen can show it when printing.mode is 'screen'. Any logged-in role."""
+    ticket = Ticket.query.get_or_404(ticket_id)
+    unpaid = request.args.get('unpaid', 'false').lower() == 'true'
+    reprint = request.args.get('reprint', 'false').lower() == 'true'
+    lines = receipt_layout_svc.render(_print_payload(ticket), unpaid=unpaid, reprint=reprint,
+                                      venue_name=venue_svc.get_venue()['name'])
+    return jsonify({'width': receipt_layout_svc.CHARS, 'lines': lines})
+
+
 @tickets_bp.route('/<ticket_id>/print', methods=['POST'])
 @jwt_required()
 def print_ticket(ticket_id):
@@ -1918,6 +1986,10 @@ def print_ticket(ticket_id):
     unpaid  = request.args.get('unpaid', 'false').lower() == 'true'
     data    = request.get_json(silent=True) or {}
     job_id  = data.get('job_id')
+
+    # Screen mode: the client shows the receipt on screen; nothing is printed.
+    if settings_svc.print_mode() == 'screen':
+        return jsonify({'ok': True, 'mode': 'screen'})
 
     # ── Idempotency: if the frontend retries with the same job_id and it
     #    already succeeded, return success without printing again.
@@ -1998,6 +2070,13 @@ def reprint_ticket(ticket_id):
     manager = User.query.get(manager_id)
     if not manager or manager.role not in ('MANAGER', 'ADMIN') or not manager.is_active:
         return jsonify({'error': 'UNAUTHORIZED', 'message': 'Manager authorization required'}), 401
+
+    if settings_svc.print_mode() == 'screen':
+        audit_svc.log(user_id, 'RECEIPT_REPRINT_SCREEN', 'ticket', ticket_id,
+                      reason=f'manager {manager.id}', after={'approved_by': manager.id},
+                      ip_address=request.remote_addr)
+        db.session.commit()
+        return jsonify({'ok': True, 'mode': 'screen'})
 
     job = PrintJob(ticket_id=ticket_id, type='REPRINT',
                    requested_by=user_id, status='SENT')

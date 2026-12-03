@@ -65,6 +65,24 @@ export default function SettingsPage() {
     onError: () => toast.error('No se pudo guardar'),
   })
 
+  // Owner only: with no printer, "Imprimir" shows the receipt on screen.
+  const { data: printMode } = useQuery({
+    queryKey: ['settings', 'printing.mode'],
+    queryFn: () => client.get('/settings/printing.mode').then((r) => r.data.value as string),
+    staleTime: 30_000,
+    enabled: isAdmin,
+  })
+
+  const setPrintMode = useMutation({
+    mutationFn: (next: 'printer' | 'screen') =>
+      client.patch('/settings/printing.mode', { value: next }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['settings', 'printing.mode'] })
+      toast.success(t('settings.saved'))
+    },
+    onError: () => toast.error('No se pudo guardar'),
+  })
+
   return (
     <div className="min-h-screen bg-slate-950 text-white page-root">
       <NavBar />
@@ -75,6 +93,28 @@ export default function SettingsPage() {
         {isAdmin && <OwnerLimits />}
         {isAdmin && <FixedCostsSettings />}
         {isAdmin && <LicenseSettings />}
+        {isAdmin && (
+          <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 mb-4">
+            <div className="font-semibold mb-1">🖨️ {t('receiptPreview.settingTitle')}</div>
+            <div className="text-sm text-slate-400 mb-4">{t('receiptPreview.settingHelp')}</div>
+            <div className="flex gap-3">
+              {(['printer', 'screen'] as const).map((m) => (
+                <button
+                  key={m}
+                  disabled={setPrintMode.isPending}
+                  onClick={() => printMode !== m && setPrintMode.mutate(m)}
+                  className={`flex-1 py-4 rounded-xl font-bold border-2 transition-all ${
+                    printMode === m
+                      ? 'bg-sky-600 border-sky-400 text-white'
+                      : 'bg-slate-700 border-slate-600 hover:border-sky-600'
+                  }`}
+                >
+                  {m === 'printer' ? t('receiptPreview.modePrinter') : t('receiptPreview.modeScreen')}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {isAdmin ? <LoyaltySettings /> : <LoyaltyRewardsReadOnly />}
 
         <div className="bg-slate-800 rounded-2xl p-5 border border-slate-700 mb-4">
