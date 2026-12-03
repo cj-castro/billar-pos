@@ -197,10 +197,14 @@ WHERE monto_cents > 0 OR propina_cents > 0
 #        subtracting them by time window is what invented the overages. They are
 #        still reported (retiros_caja_fuerte_mxn) for information.
 #
+#      * cash entries (cash_entries: cash put into the open drawer from the
+#        safe, the owner or elsewhere) are ADDED to expected cash, exactly like
+#        the POS. Without them every night with an entry reads as "Sobrante".
+#
 #    TIP PAYOUT — house policy: ALL tips, card included, are paid to staff in cash
 #    from the drawer at close, so
 #        esperado = fondo + ventas_efectivo + propinas_efectivo - propinas_totales
-#                   - gastos_efectivo
+#                   - gastos_efectivo + entradas_efectivo
 #    efectivo_esperado_sin_pago_propinas_mxn is kept for days when tips were NOT
 #    paid out at close, which would otherwise read as a large surplus.
 # ─────────────────────────────────────────────────────────────────────────────
@@ -249,6 +253,13 @@ gastos AS (
     FROM expenses
     GROUP BY session_id
 ),
+entradas AS (
+    SELECT session_id,
+           SUM(amount_cents) AS entradas_cents,
+           COUNT(*)          AS num_entradas
+    FROM cash_entries
+    GROUP BY session_id
+),
 retiros AS (
     -- Informational only (see header): never subtracted from expected cash.
     SELECT s.session_id,
@@ -275,18 +286,22 @@ calc AS (
         COALESCE(g.gastos_efectivo_cents, 0)   AS gastos_efectivo_cents,
         COALESCE(g.num_gastos, 0)              AS num_gastos,
         COALESCE(r.retiros_cents, 0)           AS retiros_cents,
-        COALESCE(r.num_retiros, 0)             AS num_retiros
+        COALESCE(r.num_retiros, 0)             AS num_retiros,
+        COALESCE(e.entradas_cents, 0)          AS entradas_cents,
+        COALESCE(e.num_entradas, 0)            AS num_entradas
     FROM sess s
-    LEFT JOIN ventas  v ON v.session_id = s.session_id
-    LEFT JOIN gastos  g ON g.session_id = s.session_id
-    LEFT JOIN retiros r ON r.session_id = s.session_id
+    LEFT JOIN ventas   v ON v.session_id = s.session_id
+    LEFT JOIN gastos   g ON g.session_id = s.session_id
+    LEFT JOIN retiros  r ON r.session_id = s.session_id
+    LEFT JOIN entradas e ON e.session_id = s.session_id
 ),
 expected AS (
     SELECT c.*,
            (fondo_inicial_cents + efectivo_ventas_cents + propinas_efectivo_cents
-            - propinas_totales_cents - gastos_efectivo_cents)            AS esperado_cents,
+            - propinas_totales_cents - gastos_efectivo_cents
+            + entradas_cents)                                            AS esperado_cents,
            (fondo_inicial_cents + efectivo_ventas_cents + propinas_efectivo_cents
-            - gastos_efectivo_cents)                                     AS esperado_sin_propinas_cents
+            - gastos_efectivo_cents + entradas_cents)                    AS esperado_sin_propinas_cents
     FROM calc c
 )
 SELECT
@@ -333,7 +348,10 @@ SELECT
                       >= GREATEST(50000, esperado_cents * 10 / 100)    THEN 'Faltante grave'
                  ELSE 'Faltante' END
         ELSE 'Sobrante'
-    END AS diagnostico_caja
+    END AS diagnostico_caja,
+    -- Added last: CREATE OR REPLACE VIEW cannot insert or reorder columns.
+    (round(entradas_cents::numeric / 100, 2))::numeric(18,2) AS entradas_efectivo_mxn,
+    num_entradas
 FROM expected
 """
 

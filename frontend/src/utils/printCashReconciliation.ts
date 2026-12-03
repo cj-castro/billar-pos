@@ -13,6 +13,9 @@ export interface ReconSummary {
   total_expenses_cents: number
   cash_expenses_cents: number
   tip_payout_cents: number
+  // Cash put into the drawer during the session (safe, owner, other). The
+  // server adds it to expected_cash_cents.
+  cash_in_cents?: number
   expected_cash_cents: number
   closing_cash_counted_cents: number | null
   cash_over_short_cents: number | null
@@ -128,6 +131,7 @@ export function printCashReconciliation(summary: ReconSummary, sessionDate: stri
   ${s.cash_sales_cents != null ? `<div class="row indent"><span>+ Ventas Efectivo</span><span>${c(s.cash_sales_cents)}</span></div>` : ''}
   <div class="row indent"><span>+ Propinas Efectivo</span><span>${c(s.cash_tips_cents)}</span></div>
   <div class="row indent"><span>- Gastos Efectivo</span><span>-${c(s.cash_expenses_cents)}</span></div>
+  ${(s.cash_in_cents ?? 0) > 0 ? `<div class="row indent"><span>+ Entradas de efectivo</span><span>${c(s.cash_in_cents ?? 0)}</span></div>` : ''}
   <div class="row indent"><span>- Pago de Propinas</span><span>-${c(s.tip_payout_cents)}</span></div>
   <div class="total-row"><span>Efectivo Esperado</span><span>${c(s.expected_cash_cents)}</span></div>
   ${s.closing_cash_counted_cents != null ? `<div class="total-row"><span>Efectivo Contado</span><span>${c(s.closing_cash_counted_cents)}</span></div>` : ''}

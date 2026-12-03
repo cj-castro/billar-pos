@@ -46,3 +46,13 @@ export function formatUnitCost(cents: number | null | undefined): string {
   if (cents == null) return '—'
   return Math.abs(cents) < 100 ? MXN_PRECISE.format(cents / 100) : MXN.format(cents / 100)
 }
+
+/** Parse a typed peso amount ("500", "500.5", "500.50") into integer cents with
+ *  integer math only. Returns null for empty or anything else (more than two
+ *  decimals, commas, signs, letters), so a wrong amount is never recorded silently. */
+export function pesosToCents(input: string): number | null {
+  const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(input.trim())
+  if (!m) return null
+  const cents = parseInt(m[1], 10) * 100 + parseInt((m[2] ?? '').padEnd(2, '0') || '0', 10)
+  return Number.isSafeInteger(cents) ? cents : null
+}

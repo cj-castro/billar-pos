@@ -17,9 +17,10 @@ import { printCashReconciliation, printEnvelopeSlips, printTipDistribution, type
 import EditPaymentModal from '../../components/EditPaymentModal'
 import TicketLookup from '../../components/TicketLookup'
 import { useEditPaymentTicket } from '../../hooks/useEditPaymentTicket'
-import { formatMXN } from '../../utils/money'
-import { formatLocalTime } from '../../utils/venue'
+import { formatMXN, pesosToCents } from '../../utils/money'
+import { formatLocal, formatLocalTime } from '../../utils/venue'
 import { useAuthStore } from '../../stores/authStore'
+import ManagerPinDialog from '../../components/ManagerPinDialog'
 
 const cents = formatMXN
 function diff(n: number) {
@@ -85,6 +86,14 @@ export default function CashSessionPage() {
   const [expPayee, setExpPayee] = useState('')
   const [expDesc, setExpDesc] = useState('')
   const [savingExp, setSavingExp] = useState(false)
+
+  // Cash-in form
+  const [entAmount, setEntAmount] = useState('')
+  const [entSource, setEntSource] = useState<'SAFE' | 'OWNER' | 'OTHER'>('SAFE')
+  const [entNote, setEntNote] = useState('')
+  const [entPinOpen, setEntPinOpen] = useState(false)
+  const [entCents, setEntCents] = useState(0)
+  const [savingEnt, setSavingEnt] = useState(false)
 
   // Ghost ticket resolution
   const [ghostReason, setGhostReason] = useState('')
@@ -172,6 +181,12 @@ export default function CashSessionPage() {
   const { data: expenses = [], refetch: refetchExpenses } = useQuery({
     queryKey: ['cash-expenses'],
     queryFn: () => client.get('/cash/current/expenses').then(r => r.data),
+    enabled: status?.open === true,
+  })
+
+  const { data: entries = [], refetch: refetchEntries } = useQuery({
+    queryKey: ['cash-entries'],
+    queryFn: () => client.get('/cash/current/entries').then(r => r.data),
     enabled: status?.open === true,
   })
 
@@ -400,10 +415,12 @@ export default function CashSessionPage() {
 
   const handleAddExpense = async () => {
     if (!expAmount || !expPayee || !expDesc) return toast.error('Todos los campos del gasto son requeridos')
+    const expCents = pesosToCents(expAmount)
+    if (expCents == null || expCents <= 0) return toast.error('El monto debe ser mayor que $0.')
     setSavingExp(true)
     try {
       await client.post('/cash/current/expenses', {
-        amount_cents: Math.round(parseFloat(expAmount) * 100),
+        amount_cents: expCents,
         payment_method: expMethod,
         payee: expPayee,
         description: expDesc,
@@ -420,6 +437,80 @@ export default function CashSessionPage() {
     if (!confirm('¿Eliminar este gasto?')) return
     await client.delete(`/cash/expenses/${id}`)
     refetchExpenses(); refetchSummary()
+  }
+
+  const entSourceLabel = (src: string) =>
+    src === 'SAFE' ? t('cash.entries.sourceSafe')
+      : src === 'OWNER' ? t('cash.entries.sourceOwner')
+      : t('cash.entries.sourceOther')
+
+  const refreshAfterEntry = () => {
+    refetchEntries(); refetchSummary()
+    qc.invalidateQueries({ queryKey: ['cash-entries'] })
+    qc.invalidateQueries({ queryKey: ['cash-summary'] })
+    qc.invalidateQueries({ queryKey: ['cash-status'] })
+    qc.invalidateQueries({ queryKey: ['cash-sessions'] })
+  }
+
+  const handleStartEntry = () => {
+    const amountCents = pesosToCents(entAmount)
+    if (amountCents == null || amountCents <= 0) {
+      return toast.error('El monto debe ser mayor que $0.')
+    }
+    if (!entNote.trim()) return toast.error('Escribe una nota: de dónde viene el efectivo.')
+    setEntCents(amountCents)
+    setEntPinOpen(true)
+  }
+
+  const handleAddEntry = async (_managerId: string, _managerName: string, pin: string) => {
+    setEntPinOpen(false)
+    setSavingEnt(true)
+    try {
+      await client.post('/cash/current/entries', {
+        amount_cents: entCents,
+        source: entSource,
+        note: entNote.trim(),
+        pin,
+      })
+      toast.success(t('cash.entries.added'))
+      setEntAmount(''); setEntNote('')
+      refreshAfterEntry()
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Error')
+    } finally { setSavingEnt(false) }
+  }
+
+  const handleDeleteEntry = async (id: string) => {
+    if (!confirm(t('cash.entries.deleteConfirm'))) return
+    try {
+      await client.delete(`/cash/entries/${id}`)
+      refreshAfterEntry()
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Error')
+    }
+  }
+
+  /** Owner-only: delete an entry from the session open in the history detail
+   * (usually a closed night). The server recomputes expected cash and the
+   * over/short, so the detail is reloaded from it. */
+  const handleDeleteHistoryEntry = async (id: string) => {
+    if (!viewingSession) return
+    if (!confirm(t('cash.entries.deleteConfirm'))) return
+    const sessionId = viewingSession.id
+    try {
+      await client.delete(`/cash/entries/${id}`)
+    } catch (err: any) {
+      return toast.error(err.response?.data?.message || 'Error')
+    }
+    qc.invalidateQueries({ queryKey: ['cash-sessions'] })
+    if (viewingSession.status === 'OPEN') {
+      refreshAfterEntry()
+    }
+    try {
+      const res = await client.get(`/cash/${sessionId}/summary`)
+      setViewingSession(res.data.session)
+      setViewingSummary(res.data.summary)
+    } catch { toast.error('No se pudo cargar la sesión') }
   }
 
   const handleSaveTipConfig = async () => {
@@ -664,6 +755,12 @@ export default function CashSessionPage() {
                         <div className="flex justify-between">
                           <span className="text-slate-400">📤 Gastos en efectivo</span>
                           <span className="font-mono text-red-400">-{cents(s.cash_expenses_cents)}</span>
+                        </div>
+                      )}
+                      {s.cash_in_cents > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">📥 {t('cash.entries.summaryLine')}</span>
+                          <span className="font-mono text-emerald-400">+{cents(s.cash_in_cents)}</span>
                         </div>
                       )}
                       {s.total_tips_cents > 0 && (
@@ -1003,11 +1100,66 @@ export default function CashSessionPage() {
             {activeTab === 'expenses' && (
               <>
                 <div className="bg-slate-800 rounded-2xl p-5 mb-4 border border-slate-700">
+                  <h2 className="font-bold mb-1">📥 {t('cash.entries.title')}</h2>
+                  <p className="text-xs text-slate-400 mb-3">{t('cash.entries.help')}</p>
+                  <div className="grid grid-cols-2 gap-3 mb-3">
+                    <div>
+                      <label className="text-xs text-slate-400 block mb-1">{t('cash.entries.amount')}</label>
+                      <input type="number" step="0.01" value={entAmount} onChange={e => setEntAmount(e.target.value)}
+                        className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 font-mono"
+                        placeholder="0.00" />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-400 block mb-1">{t('cash.entries.source')}</label>
+                      <select value={entSource} onChange={e => setEntSource(e.target.value as 'SAFE' | 'OWNER' | 'OTHER')}
+                        className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2">
+                        <option value="SAFE">{t('cash.entries.sourceSafe')}</option>
+                        <option value="OWNER">{t('cash.entries.sourceOwner')}</option>
+                        <option value="OTHER">{t('cash.entries.sourceOther')}</option>
+                      </select>
+                    </div>
+                    <div className="col-span-2">
+                      <label className="text-xs text-slate-400 block mb-1">{t('cash.entries.note')}</label>
+                      <input value={entNote} onChange={e => setEntNote(e.target.value)} maxLength={500}
+                        className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2"
+                        placeholder={t('cash.entries.notePlaceholder')} />
+                    </div>
+                  </div>
+                  <button onClick={handleStartEntry} disabled={savingEnt}
+                    className="w-full py-2 bg-emerald-700 hover:bg-emerald-600 rounded-xl font-bold disabled:opacity-50">
+                    {t('cash.entries.add')}
+                  </button>
+                </div>
+
+                <div className="bg-slate-800 rounded-2xl overflow-hidden border border-slate-700 mb-4">
+                  <div className="px-4 py-3 border-b border-slate-700 font-semibold text-sm">{t('cash.entries.list')}</div>
+                  {(entries as any[]).length === 0 ? (
+                    <div className="text-center text-slate-500 py-6 text-sm">{t('cash.entries.none')}</div>
+                  ) : (entries as any[]).map((e: any) => (
+                    <div key={e.id} className="flex items-center justify-between px-4 py-3 border-b border-slate-700 last:border-0">
+                      <div>
+                        <div className="font-medium text-sm">{e.note}</div>
+                        <div className="text-xs text-slate-400">{entSourceLabel(e.source)} · {formatLocal(e.created_at, { hour: '2-digit', minute: '2-digit' })}</div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-emerald-400 font-bold">+{cents(e.amount_cents)}</span>
+                        {isAdmin && (
+                          <button onClick={() => handleDeleteEntry(e.id)} className="text-slate-500 hover:text-red-400 text-sm">{t('cash.entries.delete')}</button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {entPinOpen && (
+                  <ManagerPinDialog action={t('cash.entries.title')} onConfirm={handleAddEntry} onCancel={() => setEntPinOpen(false)} />
+                )}
+
+                <div className="bg-slate-800 rounded-2xl p-5 mb-4 border border-slate-700">
                   <h2 className="font-bold mb-3">➕ Add Expense</h2>
                   <div className="grid grid-cols-2 gap-3 mb-3">
                     <div>
                       <label className="text-xs text-slate-400 block mb-1">Amount</label>
-                      <input type="number" value={expAmount} onChange={e => setExpAmount(e.target.value)}
+                      <input type="number" step="0.01" value={expAmount} onChange={e => setExpAmount(e.target.value)}
                         className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 font-mono"
                         placeholder="0.00" />
                     </div>
@@ -1258,6 +1410,20 @@ export default function CashSessionPage() {
                   {viewingSummary.cash_expenses_cents > 0 && (
                     <div className="flex justify-between"><span className="text-slate-400">- Gastos Efectivo</span><span className="font-mono text-red-400">-{cents(viewingSummary.cash_expenses_cents)}</span></div>
                   )}
+                  {viewingSummary.cash_in_cents > 0 && (
+                    <div className="flex justify-between"><span className="text-slate-400">+ {t('cash.entries.summaryLine')}</span><span className="font-mono text-emerald-400">+{cents(viewingSummary.cash_in_cents)}</span></div>
+                  )}
+                  {(viewingSummary.cash_entries ?? []).map((e: any) => (
+                    <div key={e.id} className="flex justify-between text-xs pl-3 text-slate-500">
+                      <span>{entSourceLabel(e.source)} · {e.note} · {formatLocal(e.created_at, { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="font-mono">+{cents(e.amount_cents)}</span>
+                        {isAdmin && (
+                          <button onClick={() => handleDeleteHistoryEntry(e.id)} className="text-slate-500 hover:text-red-400">{t('cash.entries.delete')}</button>
+                        )}
+                      </span>
+                    </div>
+                  ))}
                   {viewingSummary.tip_payout_cents > 0 && (
                     <div className="flex justify-between"><span className="text-slate-400">- Pago Propinas a Staff</span><span className="font-mono text-red-400">-{cents(viewingSummary.tip_payout_cents)}</span></div>
                   )}
