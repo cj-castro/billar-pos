@@ -20,6 +20,7 @@ import { useTimer } from '../hooks/useTimer'
 import { useEscKey } from '../hooks/useEscKey'
 import { useSocket } from '../hooks/useSocket'
 import client from '../api/client'
+import { handlePrintResponse } from '../utils/printResult'
 import toast from 'react-hot-toast'
 import {
   getPendingJob, storePendingJob, removePendingJob,
@@ -288,16 +289,17 @@ export default function TicketPage() {
         `/tickets/${ticketId}/print${unpaid ? '?unpaid=true' : ''}`,
         pending ? { job_id: pending.job_id } : {},
       )
-      const jobId: string = res.data?.job_id
       removePendingJob(ticketId)
-      markPrinted(ticketId)
       setReprintBannerKey((k) => k + 1)
+      const shownOnScreen = handlePrintResponse(res.data, ticketId, { unpaid })
+      markPrinted(ticketId)
+      if (shownOnScreen) return
       toast.success('Enviado a impresora')
     } catch (err: any) {
       const jobId: string | undefined = err.response?.data?.job_id
       const msg = err.response?.data?.error || 'No se pudo imprimir'
       if (jobId) {
-        storePendingJob({ job_id: jobId, ticketId, type: 'RECEIPT', timestamp: Date.now() })
+        storePendingJob({ job_id: jobId, ticketId, type: 'RECEIPT', timestamp: Date.now(), unpaid })
         setReprintBannerKey((k) => k + 1)
       }
       toast.error(msg)
@@ -307,6 +309,7 @@ export default function TicketPage() {
   const handleReprint = async (ticketId: string, managerId: string) => {
     try {
       const res = await client.post(`/tickets/${ticketId}/reprint`, { manager_id: managerId })
+      if (handlePrintResponse(res.data, ticketId, { reprint: true })) return
       markPrinted(ticketId)
       toast.success('Reimpresión enviada')
     } catch (err: any) {

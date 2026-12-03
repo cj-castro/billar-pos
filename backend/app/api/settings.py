@@ -26,6 +26,7 @@ _DEFAULTS: dict[str, str] = {
     'kds_sound_enabled': 'true',
     # Off by default: bar service is screen-only unless a manager opts in.
     'print_bar_tickets': 'false',
+    'printing.mode': 'printer',
 }
 
 
@@ -96,6 +97,12 @@ def put_setting(key: str):
         if n < lo or n > hi:
             return jsonify({'error': 'VALIDATION', 'message': f'{what}: entre {lo} y {hi}'}), 422
         value = str(n)
+
+    if key == 'printing.mode':
+        value = value.strip().lower()
+        if value not in ('printer', 'screen'):
+            return jsonify({'error': 'VALIDATION',
+                            'message': 'Modo de impresión: "printer" o "screen"'}), 422
 
     # Counting by denomination needs a bill/coin table for the venue currency.
     # Turning it OFF is always allowed.

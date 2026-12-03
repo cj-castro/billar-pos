@@ -11,6 +11,7 @@ import {
 import NavBar from '../../components/NavBar'
 import ManagerBackButton from '../../components/ManagerBackButton'
 import client from '../../api/client'
+import { handlePrintResponse } from '../../utils/printResult'
 import toast from 'react-hot-toast'
 import { printCashReconciliation, printEnvelopeSlips, printTipDistribution, type ReconSummary } from '../../utils/printCashReconciliation'
 import EditPaymentModal from '../../components/EditPaymentModal'
@@ -453,8 +454,8 @@ export default function CashSessionPage() {
   const handleThermalPrint = async (ticketId: string) => {
     setPrintingTicket(ticketId)
     try {
-      await client.post(`/tickets/${ticketId}/print`)
-      toast.success('Enviado a impresora térmica')
+      const res = await client.post(`/tickets/${ticketId}/print`)
+      if (!handlePrintResponse(res.data, ticketId)) toast.success('Enviado a impresora térmica')
     } catch (err: any) {
       toast.error(err.response?.data?.error || 'No se pudo imprimir')
     } finally { setPrintingTicket(null) }

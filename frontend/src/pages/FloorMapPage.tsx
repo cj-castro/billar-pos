@@ -10,6 +10,7 @@ import { useAuthStore } from '../stores/authStore'
 import StaffOrderDialog from '../components/StaffOrderDialog'
 import { useEscKey } from '../hooks/useEscKey'
 import client from '../api/client'
+import { handlePrintResponse } from '../utils/printResult'
 import toast from 'react-hot-toast'
 
 export default function FloorMapPage() {
@@ -445,8 +446,8 @@ export default function FloorMapPage() {
                         if (reprintingId === t.id) return
                         setReprintingId(t.id)
                         try {
-                          await client.post(`/tickets/${t.id}/print?unpaid=true`)
-                          toast.success('Impreso ✓')
+                          const res = await client.post(`/tickets/${t.id}/print?unpaid=true`)
+                          if (!handlePrintResponse(res.data, t.id, { unpaid: true })) toast.success('Impreso ✓')
                         } catch (err: any) {
                           const msg = err?.response?.data?.error || 'Agente de impresión no disponible'
                           toast.error(`No se pudo imprimir: ${msg}`)

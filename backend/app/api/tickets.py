@@ -21,7 +21,7 @@ from app.models.menu import MenuItem
 from app.models.inventory import InventoryItem, SaleItemCost
 from app.models.promotion import Promotion, TicketPromoDecision
 from app.models.waiting_list import WaitingListEntry
-from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, settings_svc, ticket_lookup_svc
+from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, receipt_layout_svc, settings_svc, ticket_lookup_svc, venue_svc
 from app.config import Config
 from app.services.venue_svc import bar_tz
 
@@ -614,7 +614,7 @@ def add_item(ticket_id):
     else:
         # Validation log – confirms the bar print skip is working
         current_app.logger.info(
-            f'BAR CHIT SKIPPED (no print): item={line_item.id} name={menu_item.name} ticket={ticket_id}'
+            f'{line_item.routing_dest} CHIT SKIPPED (printing off): item={line_item.id} name={menu_item.name} ticket={ticket_id}'
         )
     return jsonify({**line_item.to_dict(), 'ticket_version': ticket.version}), 201
 
@@ -1963,6 +1963,19 @@ def _print_payload(ticket) -> dict:
     return payload
 
 
+@tickets_bp.route('/<ticket_id>/receipt-preview', methods=['GET'])
+@jwt_required()
+def receipt_preview(ticket_id):
+    """The receipt as the 58 mm printer prints it, as styled text lines, so the
+    screen can show it when printing.mode is 'screen'. Any logged-in role."""
+    ticket = Ticket.query.get_or_404(ticket_id)
+    unpaid = request.args.get('unpaid', 'false').lower() == 'true'
+    reprint = request.args.get('reprint', 'false').lower() == 'true'
+    lines = receipt_layout_svc.render(_print_payload(ticket), unpaid=unpaid, reprint=reprint,
+                                      venue_name=venue_svc.get_venue()['name'])
+    return jsonify({'width': receipt_layout_svc.CHARS, 'lines': lines})
+
+
 @tickets_bp.route('/<ticket_id>/print', methods=['POST'])
 @jwt_required()
 def print_ticket(ticket_id):
@@ -1973,6 +1986,10 @@ def print_ticket(ticket_id):
     unpaid  = request.args.get('unpaid', 'false').lower() == 'true'
     data    = request.get_json(silent=True) or {}
     job_id  = data.get('job_id')
+
+    # Screen mode: the client shows the receipt on screen; nothing is printed.
+    if settings_svc.print_mode() == 'screen':
+        return jsonify({'ok': True, 'mode': 'screen'})
 
     # ── Idempotency: if the frontend retries with the same job_id and it
     #    already succeeded, return success without printing again.
@@ -2053,6 +2070,13 @@ def reprint_ticket(ticket_id):
     manager = User.query.get(manager_id)
     if not manager or manager.role not in ('MANAGER', 'ADMIN') or not manager.is_active:
         return jsonify({'error': 'UNAUTHORIZED', 'message': 'Manager authorization required'}), 401
+
+    if settings_svc.print_mode() == 'screen':
+        audit_svc.log(user_id, 'RECEIPT_REPRINT_SCREEN', 'ticket', ticket_id,
+                      reason=f'manager {manager.id}', after={'approved_by': manager.id},
+                      ip_address=request.remote_addr)
+        db.session.commit()
+        return jsonify({'ok': True, 'mode': 'screen'})
 
     job = PrintJob(ticket_id=ticket_id, type='REPRINT',
                    requested_by=user_id, status='SENT')
