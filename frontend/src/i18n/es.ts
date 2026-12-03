@@ -611,4 +611,17 @@ export default {
     removed: 'Recompensa quitada.',
     actionFailed: 'No se pudo completar la acción.',
   },
+  ticketLookup: {
+    title: 'Buscar ticket por código del recibo',
+    placeholder: 'ej. 3FA9C2',
+    search: 'Buscar',
+    invalid: 'El código son 6 letras o números del recibo, ej. 3FA9C2.',
+    none: 'No hay ningún ticket con ese código.',
+    open: 'Abrir',
+    editPayment: '✏️ Editar Pago',
+    ownerOnly: 'Caja ya cerrada: solo el dueño puede editar el pago.',
+    edited: '✏️ editado',
+    loadFailed: 'No se pudo buscar el ticket.',
+    loadTicketFailed: 'No se pudo cargar el ticket.',
+  },
 }

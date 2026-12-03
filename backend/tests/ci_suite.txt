@@ -25,3 +25,4 @@ test_license_api
 test_loyalty_core
 test_loyalty_client
 test_loyalty_api
+test_ticket_lookup
