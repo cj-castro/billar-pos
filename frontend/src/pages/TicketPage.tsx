@@ -1114,7 +1114,10 @@ export default function TicketPage() {
 
         {ticket.status === 'CLOSED' && (
           <div className="bg-slate-800 rounded-xl p-5 text-center space-y-3">
-            <div className="text-green-400 font-bold text-xl">✓ {t('ticket.status.closed')}</div>
+            <div className="text-green-400 font-bold text-xl">
+              ✓ {t('ticket.status.closed')}
+              {ticket.code && <span className="ml-2 text-sm font-mono text-slate-400">#{ticket.code}</span>}
+            </div>
             <div className="text-slate-300">
               {ticket.payment_type === 'CASH' ? '💵 Efectivo' : ticket.payment_type === 'EXTERNAL' ? `🛵 ${t('delivery.paidExternal', { app: deliveryAppName })}` : '💳 Tarjeta'} &nbsp;·&nbsp;
               <span className="font-bold text-sky-400">{cents(ticket.total_cents)}</span>
@@ -1150,13 +1153,16 @@ export default function TicketPage() {
                 🔄 Reimprimir (PIN)
               </button>
             )}
-            {isManager && (
+            {isManager && ticket.can_edit_payment && (
               <button
                 onClick={() => setShowEditPayment(true)}
                 className="w-full py-2.5 bg-amber-700 hover:bg-amber-600 rounded-xl font-bold text-sm flex items-center justify-center gap-2"
               >
                 ✏️ Editar Pago (PIN)
               </button>
+            )}
+            {isManager && !ticket.can_edit_payment && (
+              <div className="text-xs text-slate-400 text-center">{t('ticketLookup.ownerOnly')}</div>
             )}
           </div>
         )}
