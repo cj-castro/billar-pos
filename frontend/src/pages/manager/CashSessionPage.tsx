@@ -15,6 +15,8 @@ import { handlePrintResponse } from '../../utils/printResult'
 import toast from 'react-hot-toast'
 import { printCashReconciliation, printEnvelopeSlips, printTipDistribution, type ReconSummary } from '../../utils/printCashReconciliation'
 import EditPaymentModal from '../../components/EditPaymentModal'
+import TicketLookup from '../../components/TicketLookup'
+import { useEditPaymentTicket } from '../../hooks/useEditPaymentTicket'
 import { formatMXN } from '../../utils/money'
 import { formatLocalTime } from '../../utils/venue'
 import { useAuthStore } from '../../stores/authStore'
@@ -50,7 +52,7 @@ export default function CashSessionPage() {
   const [viewingSession, setViewingSession] = useState<any>(null)
   const [viewingSummary, setViewingSummary] = useState<any>(null)
   const [loadingSession, setLoadingSession] = useState(false)
-  const [editingPaymentTicket, setEditingPaymentTicket] = useState<any>(null)
+  const editPayment = useEditPaymentTicket(t('ticketLookup.loadTicketFailed'))
 
   // Count by denomination (setting cash.count_by_denomination). Blind: these
   // grids only know what was typed, never the expected cash.
@@ -509,6 +511,8 @@ export default function CashSessionPage() {
           </div>
         </div>
 
+        <TicketLookup />
+
         {/* ── BAR CLOSED: Open Session ── */}
         {!status?.open && (
           <div className="bg-slate-800 rounded-2xl p-6 mb-6 border border-slate-700">
@@ -945,6 +949,7 @@ export default function CashSessionPage() {
                         <div>
                           <div className="font-semibold text-sm flex items-center gap-2">
                             {t.customer_name || '(sin nombre)'}
+                            {t.code && <span className="text-xs font-mono text-slate-400">#{t.code}</span>}
                             {t.was_reopened && <span className="bg-orange-800 text-orange-200 text-xs px-1.5 py-0.5 rounded">REABIERTO</span>}
                           </div>
                           <div className="text-xs text-slate-400 mt-0.5">
@@ -970,12 +975,15 @@ export default function CashSessionPage() {
                               className="text-xs bg-slate-600 hover:bg-slate-500 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap disabled:opacity-50">
                               {printingTicket === t.id ? '…' : '🧾 Imprimir'}
                             </button>
+                            {t.can_edit_payment && (
                             <button
-                              onClick={() => setEditingPaymentTicket(t)}
+                              onClick={() => editPayment.start(t.id)}
                               title="Editar método de pago / propina sin reabrir el ticket"
-                              className="text-xs bg-amber-700 hover:bg-amber-600 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap">
+                              disabled={editPayment.loadingId === t.id}
+                              className="text-xs disabled:opacity-50 bg-amber-700 hover:bg-amber-600 px-3 py-1.5 rounded-lg font-semibold whitespace-nowrap">
                               ✏️ Editar Pago
                             </button>
+                            )}
                             <button
                               onClick={() => handleReopenTicket(t.id, `${t.customer_name || t.resource_code}`)}
                               title="Reabrir ticket para modificar artículos"
@@ -1341,10 +1349,10 @@ export default function CashSessionPage() {
           </div>
         )}
 
-        {editingPaymentTicket && (
+        {editPayment.ticket && (
           <EditPaymentModal
-            ticket={editingPaymentTicket}
-            onClose={() => setEditingPaymentTicket(null)}
+            ticket={editPayment.ticket}
+            onClose={() => editPayment.close()}
             onSaved={() => {
               qc.invalidateQueries({ queryKey: ['cash-tickets'] })
               qc.invalidateQueries({ queryKey: ['cash-summary'] })

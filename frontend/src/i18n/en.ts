@@ -622,4 +622,17 @@ export default {
     modePrinter: 'Printer',
     modeScreen: 'Screen (no printer)',
   },
+  ticketLookup: {
+    title: 'Find a ticket by the receipt code',
+    placeholder: 'e.g. 3FA9C2',
+    search: 'Search',
+    invalid: 'The code is 6 letters or numbers from the receipt, e.g. 3FA9C2.',
+    none: 'No ticket has that code.',
+    open: 'Open',
+    editPayment: '✏️ Edit Payment',
+    ownerOnly: 'Register already closed: only the owner can edit the payment.',
+    edited: '✏️ edited',
+    loadFailed: 'Could not search for the ticket.',
+    loadTicketFailed: 'Could not load the ticket.',
+  },
 }
