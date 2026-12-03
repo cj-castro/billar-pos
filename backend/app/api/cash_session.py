@@ -3,10 +3,10 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt, get_jwt_identity
 from sqlalchemy import text
 from app.extensions import db
-from app.models.cash_session import CashEnvelope, CashSession, Expense, TipDistributionConfig
+from app.models.cash_session import CashEntry, CashEnvelope, CashSession, Expense, TipDistributionConfig
 from app.models.ticket import Ticket
 from app.models.resource import Resource
-from app.services import audit_svc, cash_count_svc, cash_handoff_svc
+from app.services import audit_svc, cash_count_svc, cash_entry_svc, cash_handoff_svc
 from app.services.cash_count_svc import CountError
 
 cash_bp = Blueprint('cash', __name__)
@@ -649,12 +649,17 @@ def _build_summary(session: CashSession, tip_cfg=None):
     # that came from card tips leaving the register without a matching expense.
     tip_payout = total_tips
 
+    # Cash put into the drawer (from the safe, the owner, ...) counts too.
+    entries = session.entries.order_by(CashEntry.created_at.desc()).all()
+    cash_in = sum(e.amount_cents for e in entries)
+
     expected_cash = (
         session.opening_fund_cents
         + cash_sales
         + cash_tips
         - cash_expenses
         - tip_payout
+        + cash_in
     )
     cash_over_short = None
     if session.closing_cash_counted_cents is not None:
@@ -689,6 +694,8 @@ def _build_summary(session: CashSession, tip_cfg=None):
         'closing_cash_counted_cents': session.closing_cash_counted_cents,
         'cash_over_short_cents': cash_over_short,
         'expenses': [e.to_dict() for e in expenses],
+        'cash_in_cents': cash_in,
+        'cash_entries': [e.to_dict() for e in entries],
         'tip_distribution': tip_distribution,
     }
 
@@ -742,6 +749,80 @@ def delete_expense(expense_id):
     from app.services import audit_svc
     audit_svc.log(user_id, 'EXPENSE_DELETED', 'expense', expense_id, before=expense.to_dict())
     db.session.delete(expense)
+    db.session.commit()
+    return jsonify({'ok': True})
+
+
+# ── Cash entries (cash put into the open drawer) ──────────────────────────────
+
+@cash_bp.route('/current/entries', methods=['GET'])
+@jwt_required()
+def list_current_entries():
+    err = _require_manager()
+    if err: return err
+    session = _current_session()
+    if not session:
+        return jsonify([])
+    return jsonify([e.to_dict() for e in session.entries.order_by(CashEntry.created_at.desc()).all()])
+
+
+@cash_bp.route('/current/entries', methods=['POST'])
+@jwt_required()
+def add_cash_entry():
+    err = _require_manager()
+    if err: return err
+    from app.api.auth import verify_manager_pin
+    user_id = get_jwt_identity()
+
+    data = _json_body()
+    if data is None:
+        return _bad_body()
+    amount, source, note, field = cash_entry_svc.validate(data)
+    if field:
+        return jsonify({'error': 'VALIDATION', 'field': field,
+                        'message': cash_entry_svc.message(field, data)}), 422
+
+    session = _current_session()
+    if not session:
+        return jsonify({'error': 'NO_OPEN_SESSION'}), 404
+
+    pin = data.get('pin')
+    approver = verify_manager_pin(pin) if isinstance(pin, str) else None
+    if approver is None:
+        audit_svc.log(user_id, 'CASH_ENTRY_BAD_PIN', 'cash_session', session.id,
+                      ip_address=request.remote_addr)
+        db.session.commit()
+        return jsonify({'error': 'INVALID_PIN', 'message': 'PIN incorrecto'}), 401
+
+    # Lock the session like close does, so an entry never lands on a session
+    # that closed after we read it.
+    session = _lock_open_session(session.id)
+    if session is None:
+        db.session.rollback()
+        return jsonify({'error': 'NO_OPEN_SESSION'}), 404
+
+    entry = CashEntry(session_id=session.id, amount_cents=amount, source=source,
+                      note=note, created_by=user_id, authorized_by=approver.id)
+    db.session.add(entry)
+    db.session.flush()
+    db.session.refresh(entry)
+    audit_svc.log(user_id, 'CASH_ENTRY_ADDED', 'cash_entry', entry.id,
+                  after=entry.to_dict(), ip_address=request.remote_addr)
+    db.session.commit()
+    return jsonify(entry.to_dict()), 201
+
+
+@cash_bp.route('/entries/<entry_id>', methods=['DELETE'])
+@jwt_required()
+def delete_cash_entry(entry_id):
+    if not _is_owner():
+        return jsonify({'error': 'FORBIDDEN'}), 403
+    entry = db.session.get(CashEntry, entry_id)
+    if entry is None:
+        return jsonify({'error': 'NOT_FOUND'}), 404
+    audit_svc.log(get_jwt_identity(), 'CASH_ENTRY_DELETED', 'cash_entry', entry_id,
+                  before=entry.to_dict(), ip_address=request.remote_addr)
+    db.session.delete(entry)
     db.session.commit()
     return jsonify({'ok': True})
 

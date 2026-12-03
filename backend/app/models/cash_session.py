@@ -39,6 +39,7 @@ class CashSession(db.Model):
     opener = db.relationship('User', foreign_keys=[opened_by])
     closer = db.relationship('User', foreign_keys=[closed_by])
     expenses = db.relationship('Expense', backref='session', lazy='dynamic', cascade='all,delete-orphan')
+    entries = db.relationship('CashEntry', backref='session', lazy='dynamic', cascade='all,delete-orphan')
 
     def to_dict(self):
         return {
@@ -78,6 +79,40 @@ class Expense(db.Model):
             'payee': self.payee,
             'description': self.description,
             'created_by': self.created_by,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+        }
+
+
+class CashEntry(db.Model):
+    """Cash put INTO the open drawer (refilling the fund, covering tips). It
+    counts in the expected cash. created_by is who typed it, authorized_by is
+    the manager or owner whose PIN approved it."""
+    __tablename__ = 'cash_entries'
+    __table_args__ = (
+        db.CheckConstraint('amount_cents > 0', name='ck_cash_entries_amount_positive'),
+        db.CheckConstraint("source IN ('SAFE','OWNER','OTHER')", name='ck_cash_entries_source'),
+        db.CheckConstraint('length(btrim(note)) > 0', name='ck_cash_entries_note_not_blank'),
+        db.Index('ix_cash_entries_session_id', 'session_id'),
+    )
+
+    id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    session_id = db.Column(db.String(36), db.ForeignKey('cash_sessions.id'), nullable=False)
+    amount_cents = db.Column(db.Integer, nullable=False)
+    source = db.Column(db.String(10), nullable=False)   # SAFE, OWNER, OTHER
+    note = db.Column(db.Text, nullable=False)
+    created_by = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
+    authorized_by = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, server_default=db.func.now())
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'session_id': self.session_id,
+            'amount_cents': self.amount_cents,
+            'source': self.source,
+            'note': self.note,
+            'created_by': self.created_by,
+            'authorized_by': self.authorized_by,
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }
 

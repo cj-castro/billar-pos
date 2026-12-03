@@ -108,6 +108,10 @@ def _summary(f, t) -> dict:
     # discount part is already inside discount_cents, the pool part inside the
     # lower pool_cents.
     from app.services.loyalty_svc import loyalty_given, reward_notices
+    # Cash put into the drawer in the window (Entrada de efectivo).
+    out['cash_in_cents'] = _int(db.session.execute(text(
+        "SELECT COALESCE(SUM(amount_cents), 0) FROM cash_entries "
+        "WHERE created_at >= :f AND created_at < :t"), {'f': f, 't': t}).scalar())
     out['loyalty_cents'] = loyalty_given(f, t)['cents']
     out['loyalty_notices'] = reward_notices()   # from the hourly copy; empty while off
 
@@ -298,6 +302,7 @@ def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=N
     gross    = _int(summary['gross_cents'])
     disc     = _int(summary['discount_cents'])
     loyalty  = _int(summary.get('loyalty_cents'))
+    cash_in  = _int(summary.get('cash_in_cents'))
     tips     = _int(summary['tips_cents'])
     pool_inc = _int(summary['pool_cents'])
     tickets  = _int(summary['total_tickets'])
@@ -338,6 +343,7 @@ def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=N
       {stat_row('Pago en Efectivo',               _pesos(cash),    '', '#0F172A')}
       {stat_row('Pago con Tarjeta',               _pesos(card),    '', '#0F172A')}
       {stat_row('Otros Pagos', _pesos(other), '', '#0F172A') if other else ''}
+      {stat_row('Entradas de efectivo', _pesos(cash_in), 'efectivo puesto en la caja', '#0F172A') if cash_in else ''}
       {stat_row('Tickets Cerrados',               str(tickets),
                 f'Promedio {_pesos(avg_ticket)}', '#0F172A')}
     </table>'''
