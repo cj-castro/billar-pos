@@ -611,4 +611,15 @@ export default {
     removed: 'Recompensa quitada.',
     actionFailed: 'No se pudo completar la acción.',
   },
+  receiptPreview: {
+    title: 'Vista previa del ticket',
+    close: 'Cerrar',
+    loadFailed: 'No se pudo cargar el ticket.',
+    showOnScreen: 'Ver en pantalla',
+    chitSkipped: 'No se imprimió: la impresión de comandas está apagada.',
+    settingTitle: 'Impresión',
+    settingHelp: 'Sin impresora, "Imprimir" muestra el ticket en pantalla. Las comandas de cocina y barra no se imprimen.',
+    modePrinter: 'Impresora',
+    modeScreen: 'Pantalla (sin impresora)',
+  },
 }

@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import toast from 'react-hot-toast'
 import client from '../api/client'
+import { useTranslation } from 'react-i18next'
+import { handlePrintResponse } from '../utils/printResult'
+import { useReceiptPreviewStore } from '../stores/receiptPreviewStore'
 import { getPendingJob, removePendingJob } from '../utils/printJobStorage'
 
 interface Props {
@@ -16,15 +19,18 @@ interface Props {
 export default function PrintRetryBanner({ ticketId, onSuccess }: Props) {
   const [pending, setPending] = useState(() => getPendingJob(ticketId))
   const [retrying, setRetrying] = useState(false)
+  const { t } = useTranslation()
+  const showPreview = useReceiptPreviewStore((s) => s.show)
 
   if (!pending) return null
 
   const handleRetry = async () => {
     setRetrying(true)
     try {
-      await client.post(`/tickets/${pending.ticketId}/print`, { job_id: pending.job_id })
+      const res = await client.post(`/tickets/${pending.ticketId}/print${pending.unpaid ? '?unpaid=true' : ''}`, { job_id: pending.job_id })
       removePendingJob(ticketId)
       setPending(null)
+      if (handlePrintResponse(res.data, pending.ticketId, { reprint: pending.type === 'REPRINT', unpaid: pending.unpaid })) return
       toast.success('Imprimiendo...')
       onSuccess?.()
     } catch (err: any) {
@@ -45,6 +51,14 @@ export default function PrintRetryBanner({ ticketId, onSuccess }: Props) {
         <span className="text-base shrink-0">⚠️</span>
         <span className="truncate">Impresión fallida — toca para reintentar</span>
       </div>
+      {pending.ticketId && (pending.type === 'RECEIPT' || pending.type === 'REPRINT') && (
+        <button
+          onClick={() => showPreview(pending.ticketId, { reprint: pending.type === 'REPRINT', unpaid: pending.unpaid })}
+          className="shrink-0 bg-slate-700 hover:bg-slate-600 active:scale-95 transition-all px-3 py-1.5 rounded-lg text-white text-sm font-bold"
+        >
+          {t('receiptPreview.showOnScreen')}
+        </button>
+      )}
       <button
         onClick={handleRetry}
         disabled={retrying}

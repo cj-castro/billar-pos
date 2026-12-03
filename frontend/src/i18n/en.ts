@@ -611,4 +611,15 @@ export default {
     removed: 'Reward removed.',
     actionFailed: 'Could not complete the action.',
   },
+  receiptPreview: {
+    title: 'Ticket preview',
+    close: 'Close',
+    loadFailed: 'Could not load the ticket.',
+    showOnScreen: 'Show on screen',
+    chitSkipped: 'Not printed: chit printing is off.',
+    settingTitle: 'Printing',
+    settingHelp: 'Without a printer, "Print" shows the ticket on screen. Kitchen and bar chits are not printed.',
+    modePrinter: 'Printer',
+    modeScreen: 'Screen (no printer)',
+  },
 }

@@ -20,6 +20,7 @@ import PromotionsPage from './pages/manager/PromotionsPage'
 import LicenseBanner from './components/LicenseBanner'
 import LicenseLockPage from './pages/LicenseLockPage'
 import { useLicense } from './components/LicenseSettings'
+import ReceiptPreviewModal from './components/ReceiptPreviewModal'
 import { SocketProvider } from './hooks/useSocket'
 
 function RequireAuth({ children, roles }: { children: React.ReactNode; roles?: string[] }) {
@@ -41,6 +42,7 @@ export default function App() {
   return (
     <SocketProvider>
       {pathname !== '/login' && <LicenseBanner />}
+      <ReceiptPreviewModal />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/floor" element={<RequireAuth><FloorMapPage /></RequireAuth>} />

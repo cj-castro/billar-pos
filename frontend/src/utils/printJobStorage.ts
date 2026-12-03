@@ -10,6 +10,8 @@ export interface PendingPrintJob {
   ticketId: string
   type: 'RECEIPT' | 'CHIT' | 'REPRINT'
   timestamp: number
+  /** Pre-bill (unpaid) receipt: keeps the unpaid layout on retry / preview. */
+  unpaid?: boolean
 }
 
 function readAll(): PendingPrintJob[] {
