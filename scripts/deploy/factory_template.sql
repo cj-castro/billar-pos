@@ -77,6 +77,7 @@ TRUNCATE TABLE
     ticket_loyalty_redemptions,
     ticket_promo_decisions,
     tickets,
+    tip_debt_moves,
     token_blocklist,
     waiting_list
 RESTART IDENTITY;

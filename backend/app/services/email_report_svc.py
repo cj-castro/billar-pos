@@ -112,6 +112,11 @@ def _summary(f, t) -> dict:
     out['cash_in_cents'] = _int(db.session.execute(text(
         "SELECT COALESCE(SUM(amount_cents), 0) FROM cash_entries "
         "WHERE created_at >= :f AND created_at < :t"), {'f': f, 't': t}).scalar())
+    # Pending tips (the drawer could not pay them at a close): the balance now.
+    from app.services import tip_debt_svc
+    debt = tip_debt_svc.balances()
+    out['tips_pending_cents'] = sum(debt)
+    out['tips_pending_areas'] = {'floor': debt[0], 'bar': debt[1], 'kitchen': debt[2]}
     out['loyalty_cents'] = loyalty_given(f, t)['cents']
     out['loyalty_notices'] = reward_notices()   # from the hourly copy; empty while off
 
@@ -303,6 +308,8 @@ def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=N
     disc     = _int(summary['discount_cents'])
     loyalty  = _int(summary.get('loyalty_cents'))
     cash_in  = _int(summary.get('cash_in_cents'))
+    tips_pending = _int(summary.get('tips_pending_cents'))
+    tp_areas = summary.get('tips_pending_areas') or {}
     tips     = _int(summary['tips_cents'])
     pool_inc = _int(summary['pool_cents'])
     tickets  = _int(summary['total_tickets'])
@@ -338,6 +345,9 @@ def _build_html(date_label, summary, products, hours, staff_data, pool, regalo=N
       {stat_row('Propinas',                       _pesos(tips),
                 f'Efectivo {_pesos(_int(summary.get("tips_cash_cents")))} · '
                 f'Tarjeta {_pesos(_int(summary.get("tips_card_cents")))}', '#F59E0B')}
+      {stat_row('Propinas pendientes', _pesos(tips_pending),
+                f'piso {_pesos(_int(tp_areas.get("floor")))} · barra {_pesos(_int(tp_areas.get("bar")))} · '
+                f'cocina {_pesos(_int(tp_areas.get("kitchen")))}', '#F59E0B') if tips_pending > 0 else ''}
       {stat_row('Tiempo de Mesa (billar)',         _pesos(pool_inc),
                 'sin costo de insumo', '#8B5CF6')}
       {stat_row('Pago en Efectivo',               _pesos(cash),    '', '#0F172A')}
