@@ -211,23 +211,30 @@ def assert_whole(qty, unit_key: str | None, label: str) -> None:
 
 def _assert_no_increase_without_opening(item: InventoryItem, delta: Decimal,
                                         allow_owner_override: bool = False) -> None:
-    """Shots / loose cigarettes can only go UP by opening a bottle / box.
+    """Shots / loose cigarettes can only go UP by opening a bottle / box, and
+    portion packs (E8) only by portioning their raw item.
 
     Decreases (spillage, a count that comes up short) are always allowed.
     allow_owner_override lets an ADMIN raise a physical count -- the escape
     hatch for "the open bottle really has 7 shots but the system says 2".
     It is audited like every adjustment.
     """
-    if delta <= 0:
+    if delta <= 0 or allow_owner_override:
         return
     parent_name = _open_only_parent_name(item)
-    if parent_name is None or allow_owner_override:
-        return
-    raise ValueError(
-        f'OPEN_TO_ADD: "{item.name}" solo aumenta al abrir "{parent_name}". '
-        f'Usa Abrir botella / Abrir caja. (Solo el administrador puede '
-        f'corregir un conteo hacia arriba.)'
-    )
+    if parent_name is not None:
+        raise ValueError(
+            f'OPEN_TO_ADD: "{item.name}" solo aumenta al abrir "{parent_name}". '
+            f'Usa Abrir botella / Abrir caja. (Solo el administrador puede '
+            f'corregir un conteo hacia arriba.)'
+        )
+    if item.portion_source_id:
+        src = db.session.get(InventoryItem, item.portion_source_id)
+        raise ValueError(
+            f'PORTION_TO_ADD: "{item.name}" solo aumenta al porcionar '
+            f'"{src.name if src else "el crudo"}". Usa 🔪 Porcionar. (Solo el '
+            f'administrador puede corregir un conteo hacia arriba.)'
+        )
 
 
 def _automatic_parents(item_ids) -> dict[str, str]:

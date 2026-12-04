@@ -329,13 +329,12 @@ export default function InventoryPage() {
         duration: 10000, icon: '📦',
         style: { background: '#7c2d12', color: '#fed7aa', border: '1px solid #c2410c' },
       })
-      qc.invalidateQueries({ queryKey: ['open-boxes'] })
+      qc.invalidateQueries({ queryKey: ['inventory'] })
     })
     socket.on('inventory:box_low', (data: any) => {
       toast.error(`🚬 Quedan solo ${data.cigs_remaining} cigarros de ${data.brand}`, { duration: 6000 })
     })
     socket.on('inventory:box_opened', () => {
-      qc.invalidateQueries({ queryKey: ['open-boxes'] })
       qc.invalidateQueries({ queryKey: ['inventory'] })
     })
     return () => {
@@ -392,11 +391,6 @@ export default function InventoryPage() {
     staleTime: 0,
   })
 
-  const { data: openBoxes = [] } = useQuery({
-    queryKey: ['open-boxes'],
-    queryFn: () => client.get('/inventory/open-boxes').then(r => r.data),
-    refetchInterval: 30000,
-  })
 
   // ── Filtered list ──────────────────────────────────────────────────────────
 
@@ -638,7 +632,6 @@ export default function InventoryPage() {
         { confirm_remaining: remainingFor(openingBox) > 0 || !!openStillMsg })
       toast.success(`🚬 +${openingBox.shots_per_bottle} cigarros disponibles`)
       qc.invalidateQueries({ queryKey: ['inventory'] })
-      qc.invalidateQueries({ queryKey: ['open-boxes'] })
       setOpeningBox(null); setOpenStillMsg(null)
     } catch (err: any) {
       if (err.response?.status === 409 && err.response?.data?.error === 'STILL_HAS_UNITS') {
@@ -832,33 +825,6 @@ export default function InventoryPage() {
             </button>
           ))}
         </div>
-
-        {/* Open cigarette boxes banner */}
-        {(openBoxes as any[]).length > 0 && (
-          <div className="mb-4 bg-orange-950/50 border border-orange-700 rounded-xl p-4">
-            <div className="font-semibold text-orange-300 mb-3">🚬 Cajas Abiertas</div>
-            <div className="space-y-2">
-              {(openBoxes as any[]).map((box: any) => {
-                const pct = Math.round((box.cigs_sold / box.cigs_per_box) * 100)
-                const isLow = box.cigs_remaining <= 3
-                return (
-                  <div key={box.id} className={`bg-slate-800 rounded-lg p-3 border ${isLow ? 'border-red-700' : 'border-slate-700'}`}>
-                    <div className="flex justify-between items-center mb-1">
-                      <span className="font-semibold text-sm">{box.brand}</span>
-                      <span className={`text-xs font-bold ${isLow ? 'text-red-400' : 'text-orange-300'}`}>
-                        {box.cigs_remaining}/{box.cigs_per_box} restantes
-                      </span>
-                    </div>
-                    <div className="w-full bg-slate-700 rounded-full h-2">
-                      <div className={`h-2 rounded-full ${isLow ? 'bg-red-500' : 'bg-orange-500'}`}
-                        style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
 
         {/* Item list */}
         <div className="space-y-1.5">
