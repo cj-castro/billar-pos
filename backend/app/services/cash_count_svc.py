@@ -43,6 +43,12 @@ def denominations(currency):
     return [{'key': k, 'cents': c, 'kind': kind} for k, c, kind in _TABLES.get(currency, ())]
 
 
+def smallest_cents_by_currency() -> dict:
+    """{currency: its smallest bill or coin in cents} for every currency with a
+    table (MXN: 50). The analytics view uses it for the centavos rule."""
+    return {cur: min(c for _, c, _ in table) for cur, table in _TABLES.items()}
+
+
 def _cents_by_key(currency):
     return {k: c for k, c, _ in _TABLES.get(currency, ())}
 

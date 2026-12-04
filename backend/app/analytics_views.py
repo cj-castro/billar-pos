@@ -203,11 +203,65 @@ WHERE monto_cents > 0 OR propina_cents > 0
 #
 #    TIP PAYOUT — house policy: ALL tips, card included, are paid to staff in cash
 #    from the drawer at close, so
-#        esperado = fondo + ventas_efectivo + propinas_efectivo - propinas_totales
+#        esperado = fondo + ventas_efectivo + propinas_efectivo - propinas_pagadas
 #                   - gastos_efectivo + entradas_efectivo
+#    propinas_pagadas is what the POS subtracts (_build_summary, migration 062):
+#      * a session closed since 062 (tips_paid_cents not NULL): tips_paid_cents,
+#        the tips actually paid from the drawer (pending tips included, tips the
+#        drawer could not cover excluded: they became debt, not a surplus);
+#      * an OPEN session: the tips its close is projected to pay. The close
+#        pays what the drawer holds, never more than is due, so
+#        LEAST(due, GREATEST(0, esperado_sin_propinas)), due = that night's
+#        tips + the live ledger balance (tip_debt_svc.projected_paid). Unpaid
+#        tips below the smallest coin count as paid (the centavos rule of the
+#        close): then all due. Only a count close (the count-by-denomination
+#        switch on and a currency with bills and coins) can leave tips
+#        pending; without it the close pays all due, and so does the projection;
+#      * a closed session before 062: that night's tips + the stored
+#        tips_pending_in_cents (0 before 062).
+#    propinas_pagadas_cierre_mxn reports it (projected while OPEN).
 #    efectivo_esperado_sin_pago_propinas_mxn is kept for days when tips were NOT
 #    paid out at close, which would otherwise read as a large surplus.
+#
+#    PENDING TIPS PAID FROM THE DRAWER (tip_debt_moves kind PAID_FROM_DRAWER,
+#    session_id = the register): the owner took cash from the open register
+#    to pay pending tips before the close. That cash left the drawer, so both
+#    expected figures subtract it, open or closed, like the POS
+#    (tips_debt_paid_from_drawer_cents). Reported as
+#    propinas_pendientes_pagadas_caja_mxn.
 # ─────────────────────────────────────────────────────────────────────────────
+def _venue_currency_sql() -> str:
+    """SQL for the venue currency, as venue_svc reads it: the venue.currency
+    setting, else the install's default."""
+    import re
+    from app.services import venue_svc
+    default = re.sub(r'[^A-Z]', '', venue_svc._env_defaults()['venue.currency'])
+    return (f"COALESCE(NULLIF((SELECT value FROM settings WHERE key = 'venue.currency'), ''), "
+            f"'{default}')")
+
+
+def _smallest_coin_sql() -> str:
+    """SQL for the smallest coin of the venue currency, in cents (the centavos
+    rule of tip_debt_svc.smallest_coin_cents); 1 cent for a currency with no
+    denomination table. Built from cash_count_svc's tables."""
+    from app.services import cash_count_svc
+    whens = ' '.join(f"WHEN '{cur}' THEN {cents}"
+                     for cur, cents in cash_count_svc.smallest_cents_by_currency().items())
+    return f"CASE {_venue_currency_sql()} {whens} ELSE 1 END"
+
+
+def _carry_over_sql() -> str:
+    """SQL for cash_handoff_svc.count_required(): the count-by-denomination
+    switch is on (settings_svc.get_bool: missing or empty = off) AND the venue
+    currency has a denomination table. Only then can a close leave tips
+    pending; otherwise it pays everything due."""
+    from app.services import cash_count_svc, cash_handoff_svc, settings_svc
+    truthy = ', '.join(f"'{v}'" for v in sorted(settings_svc._TRUTHY))
+    curs = ', '.join(f"'{c}'" for c in cash_count_svc.smallest_cents_by_currency())
+    return (f"(lower(trim(COALESCE((SELECT value FROM settings WHERE key = '{cash_handoff_svc.COUNT_FLAG}'), '')))"
+            f" IN ({truthy}) AND {_venue_currency_sql()} IN ({curs}))")
+
+
 V_FLUJO_CAJA = f"""
 CREATE OR REPLACE VIEW public.v_bola8_flujo_caja AS
 WITH sess AS (
@@ -220,6 +274,14 @@ WITH sess AS (
         cs.closed_at,
         COALESCE(cs.opening_fund_cents, 0)                       AS fondo_inicial_cents,
         cs.closing_cash_counted_cents,
+        cs.tips_paid_cents,
+        cs.tips_pending_after_cents,
+        CASE WHEN cs.status = 'OPEN'
+             THEN (SELECT COALESCE(SUM(m.amount_cents), 0) FROM tip_debt_moves m)
+             ELSE COALESCE(cs.tips_pending_in_cents, 0)
+        END                                                      AS tips_pending_in_cents,
+        ({_smallest_coin_sql()})                                 AS moneda_minima_cents,
+        {_carry_over_sql()}                                      AS arrastra_propinas,
         uo.name                                                  AS abierta_por,
         uc.name                                                  AS cerrada_por
     FROM cash_sessions cs
@@ -260,6 +322,14 @@ entradas AS (
     FROM cash_entries
     GROUP BY session_id
 ),
+pagos_caja AS (
+    -- Pending tips paid with cash from the register (positive amount).
+    SELECT session_id,
+           -SUM(amount_cents) AS pendientes_caja_cents
+    FROM tip_debt_moves
+    WHERE kind = 'PAID_FROM_DRAWER' AND session_id IS NOT NULL
+    GROUP BY session_id
+),
 retiros AS (
     -- Informational only (see header): never subtracted from expected cash.
     SELECT s.session_id,
@@ -288,21 +358,42 @@ calc AS (
         COALESCE(r.retiros_cents, 0)           AS retiros_cents,
         COALESCE(r.num_retiros, 0)             AS num_retiros,
         COALESCE(e.entradas_cents, 0)          AS entradas_cents,
-        COALESCE(e.num_entradas, 0)            AS num_entradas
+        COALESCE(e.num_entradas, 0)            AS num_entradas,
+        COALESCE(pc.pendientes_caja_cents, 0)  AS pendientes_caja_cents
     FROM sess s
     LEFT JOIN ventas   v ON v.session_id = s.session_id
     LEFT JOIN gastos   g ON g.session_id = s.session_id
     LEFT JOIN retiros  r ON r.session_id = s.session_id
     LEFT JOIN entradas e ON e.session_id = s.session_id
+    LEFT JOIN pagos_caja pc ON pc.session_id = s.session_id
+),
+before_tips AS (
+    SELECT c.*,
+           (fondo_inicial_cents + efectivo_ventas_cents + propinas_efectivo_cents
+            - pendientes_caja_cents - gastos_efectivo_cents
+            + entradas_cents)                                            AS esperado_sin_propinas_cents
+    FROM calc c
+),
+paid AS (
+    SELECT c.*,
+           CASE WHEN c.status = 'OPEN' AND NOT c.arrastra_propinas
+                THEN c.propinas_totales_cents + c.tips_pending_in_cents
+                WHEN c.status = 'OPEN'
+                     AND c.propinas_totales_cents + c.tips_pending_in_cents
+                         - GREATEST(0, c.esperado_sin_propinas_cents) < c.moneda_minima_cents
+                THEN c.propinas_totales_cents + c.tips_pending_in_cents
+                WHEN c.status = 'OPEN'
+                THEN LEAST(c.propinas_totales_cents + c.tips_pending_in_cents,
+                           GREATEST(0, c.esperado_sin_propinas_cents))
+                ELSE COALESCE(c.tips_paid_cents,
+                              c.propinas_totales_cents + c.tips_pending_in_cents)
+           END                                                           AS propinas_pagadas_cents
+    FROM before_tips c
 ),
 expected AS (
     SELECT c.*,
-           (fondo_inicial_cents + efectivo_ventas_cents + propinas_efectivo_cents
-            - propinas_totales_cents - gastos_efectivo_cents
-            + entradas_cents)                                            AS esperado_cents,
-           (fondo_inicial_cents + efectivo_ventas_cents + propinas_efectivo_cents
-            - gastos_efectivo_cents + entradas_cents)                    AS esperado_sin_propinas_cents
-    FROM calc c
+           (esperado_sin_propinas_cents - propinas_pagadas_cents)       AS esperado_cents
+    FROM paid c
 )
 SELECT
     session_id,
@@ -351,7 +442,12 @@ SELECT
     END AS diagnostico_caja,
     -- Added last: CREATE OR REPLACE VIEW cannot insert or reorder columns.
     (round(entradas_cents::numeric / 100, 2))::numeric(18,2) AS entradas_efectivo_mxn,
-    num_entradas
+    num_entradas,
+    (round(propinas_pagadas_cents::numeric / 100, 2))::numeric(18,2) AS propinas_pagadas_cierre_mxn,
+    (round(COALESCE(tips_pending_after_cents, 0)::numeric / 100, 2))::numeric(18,2)
+        AS propinas_pendientes_despues_mxn,
+    (round(pendientes_caja_cents::numeric / 100, 2))::numeric(18,2)
+        AS propinas_pendientes_pagadas_caja_mxn
 FROM expected
 """
 

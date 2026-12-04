@@ -43,3 +43,4 @@
 059_delivery_apps
 060_loyalty
 061_cash_entries
+062_pending_tips

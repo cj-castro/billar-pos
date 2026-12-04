@@ -562,7 +562,10 @@ def cash_flow():
                abierta_por, cerrada_por, tickets, num_gastos, num_retiros,
                fondo_inicial_mxn, efectivo_ventas_mxn, tarjeta_ventas_mxn,
                otros_ventas_mxn, ventas_totales_mxn,
-               propinas_efectivo_mxn, propinas_tarjeta_mxn, propinas_pagadas_mxn,
+               propinas_efectivo_mxn, propinas_tarjeta_mxn,
+               -- Tips actually paid from the drawer: the figure expected cash
+               -- subtracts (not tonight's total, which can include tips left as debt).
+               propinas_pagadas_cierre_mxn AS propinas_pagadas_mxn,
                gastos_mxn, retiros_caja_fuerte_mxn,
                efectivo_esperado_mxn, efectivo_esperado_sin_pago_propinas_mxn,
                efectivo_contado_mxn, diferencia_mxn, diagnostico_caja

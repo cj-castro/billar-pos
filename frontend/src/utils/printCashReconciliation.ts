@@ -13,6 +13,15 @@ export interface ReconSummary {
   total_expenses_cents: number
   cash_expenses_cents: number
   tip_payout_cents: number
+  // Tips actually paid at close and tips left pending (NULL/absent: closed before
+  // pending tips existed, or still open).
+  tips_paid_cents?: number | null
+  tips_pending_after_cents?: number | null
+  // Pending tips of earlier nights included in tip_payout_cents.
+  tips_pending_in_cents?: number | null
+  // Pending tips the owner paid with cash taken from this drawer before the
+  // close. The server subtracts it from expected_cash_cents. Not on the slip.
+  tips_debt_paid_from_drawer_cents?: number
   // Cash put into the drawer during the session (safe, owner, other). The
   // server adds it to expected_cash_cents.
   cash_in_cents?: number
@@ -21,14 +30,68 @@ export interface ReconSummary {
   cash_over_short_cents: number | null
   ticket_count: number
   expenses: { payee: string; description: string; amount_cents: number; payment_method: string }[]
+  // The slip staff sign. floor/bar/kitchen_cents: what each area is to be paid
+  // (open) or was paid (closed; adds up to tips_paid_cents). total_cents is
+  // their sum (tonight's tips for a close before pending tips existed).
+  // *_pending_cents: what each area is still owed after the close (null while
+  // open or for an old close).
   tip_distribution: {
     floor_pct: number; bar_pct: number; kitchen_pct: number
     floor_cents: number; bar_cents: number; kitchen_cents: number
+    total_cents?: number
+    floor_pending_cents?: number | null; bar_pending_cents?: number | null
+    kitchen_pending_cents?: number | null; pending_cents?: number | null
   } | null
+  // OPEN register, owner only (the server strips them from managers while
+  // open). The close pays what the drawer holds, never more than is due:
+  // tips_projected_paid_cents is what it would pay, tips_projected_pending_cents
+  // what would stay pending, and tip_distribution_projected the slip of that
+  // close (each area's estimated pay and pending). Null once closed.
+  tips_projected_paid_cents?: number | null
+  tips_projected_pending_cents?: number | null
+  tip_distribution_projected?: ReconSummary['tip_distribution']
 }
 
 const c = formatMXN
 function sign(n: number) { return n >= 0 ? `+${c(n)}` : `-${c(Math.abs(n))}` }
+
+type TipDist = NonNullable<ReconSummary['tip_distribution']>
+
+/** True for an OPEN register printed by the owner: the server sent the
+ *  projected tips paid, and expected_cash_cents subtracts them, so the corte
+ *  must too. A manager (fields absent) and a closed register keep the
+ *  printout of before. */
+function isProjected(s: ReconSummary): boolean {
+  return s.tips_paid_cents == null && s.tips_projected_paid_cents != null
+}
+
+/** The slip to print: the projected close for the owner while open (none
+ *  when the server sent no projected split: the corte then prints only the
+ *  totals), else the server's tip_distribution (to pay while open, paid once
+ *  closed). */
+function slipDist(s: ReconSummary): TipDist | null {
+  return isProjected(s) ? (s.tip_distribution_projected ?? null) : s.tip_distribution
+}
+
+/** Total of the tip slip: tips paid (closed), to pay (open), or tonight's tips (old close). */
+function slipTotal(s: ReconSummary, td: TipDist): number {
+  return td.total_cents ?? s.total_tips_cents
+}
+
+function slipTotalLabel(s: ReconSummary): string {
+  if (s.tips_paid_cents != null) return 'Total Pagado'
+  if (isProjected(s)) return 'Total a Pagar'
+  if ((s.tips_pending_in_cents ?? 0) > 0) return 'Total a Pagar'
+  return 'Total Propinas'
+}
+
+/** True when there is a tip slip worth printing: tips tonight, pending tips
+ *  paid, or pending tips left. */
+export function hasTipSlip(s: ReconSummary): boolean {
+  const td = slipDist(s)
+  if (!td) return false
+  return s.total_tips_cents > 0 || slipTotal(s, td) > 0 || (td.pending_cents ?? 0) > 0
+}
 
 const SHARED_STYLE = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -78,13 +141,22 @@ export function printCashReconciliation(summary: ReconSummary, sessionDate: stri
     `<div class="row indent"><span>${e.payee} – ${e.description}</span><span>-${c(e.amount_cents)}</span></div>`
   ).join('')
 
-  const tipBlock = s.tip_distribution ? `
+  const td = slipDist(s)
+  const projected = isProjected(s)
+  const pendingLabel = projected ? 'Quedarán pendientes (estimado)' : 'Quedan pendientes'
+  const pendRow = (v?: number | null) => (v ?? 0) > 0
+    ? `<div class="row indent"><span>&nbsp;&nbsp;pendiente${projected ? ' (est.)' : ''}</span><span>${c(v ?? 0)}</span></div>` : ''
+  const tipBlock = td ? `
     <div class="divider"></div>
-    <div class="section-title">Reparto de Propinas</div>
-    <div class="row indent"><span>🏃 Piso / Meseros (${s.tip_distribution.floor_pct}%)</span><span>${c(s.tip_distribution.floor_cents)}</span></div>
-    <div class="row indent"><span>🍹 Barra + Gerente (${s.tip_distribution.bar_pct}%)</span><span>${c(s.tip_distribution.bar_cents)}</span></div>
-    <div class="row indent"><span>🍳 Cocina (${s.tip_distribution.kitchen_pct}%)</span><span>${c(s.tip_distribution.kitchen_cents)}</span></div>
-    <div class="total-row"><span>Total Propinas</span><span>${c(s.total_tips_cents)}</span></div>
+    <div class="section-title">Reparto de Propinas${projected ? ' (estimado)' : ''}</div>
+    <div class="row indent"><span>🏃 Piso / Meseros (${td.floor_pct}%)</span><span>${c(td.floor_cents)}</span></div>
+    ${pendRow(td.floor_pending_cents)}
+    <div class="row indent"><span>🍹 Barra + Gerente (${td.bar_pct}%)</span><span>${c(td.bar_cents)}</span></div>
+    ${pendRow(td.bar_pending_cents)}
+    <div class="row indent"><span>🍳 Cocina (${td.kitchen_pct}%)</span><span>${c(td.kitchen_cents)}</span></div>
+    ${pendRow(td.kitchen_pending_cents)}
+    <div class="total-row"><span>${slipTotalLabel(s)}</span><span>${c(slipTotal(s, td))}</span></div>
+    ${(td.pending_cents ?? 0) > 0 ? `<div class="row"><span>${pendingLabel}</span><span>${c(td.pending_cents ?? 0)}</span></div>` : ''}
   ` : ''
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Corte de Caja</title>
@@ -132,7 +204,10 @@ export function printCashReconciliation(summary: ReconSummary, sessionDate: stri
   <div class="row indent"><span>+ Propinas Efectivo</span><span>${c(s.cash_tips_cents)}</span></div>
   <div class="row indent"><span>- Gastos Efectivo</span><span>-${c(s.cash_expenses_cents)}</span></div>
   ${(s.cash_in_cents ?? 0) > 0 ? `<div class="row indent"><span>+ Entradas de efectivo</span><span>${c(s.cash_in_cents ?? 0)}</span></div>` : ''}
-  <div class="row indent"><span>- Pago de Propinas</span><span>-${c(s.tip_payout_cents)}</span></div>
+  <div class="row indent"><span>- Pago de Propinas</span><span>-${c(s.tips_paid_cents ?? (projected ? (s.tips_projected_paid_cents ?? 0) : s.tip_payout_cents))}</span></div>
+  ${projected && (s.tips_projected_pending_cents ?? 0) > 0 ? `<div class="row indent"><span>Quedarán pendientes (estimado)</span><span>${c(s.tips_projected_pending_cents ?? 0)}</span></div>` : ''}
+  ${(s.tips_debt_paid_from_drawer_cents ?? 0) > 0 ? `<div class="row indent"><span>- Propinas pendientes pagadas de la caja</span><span>-${c(s.tips_debt_paid_from_drawer_cents ?? 0)}</span></div>` : ''}
+  ${(s.tips_pending_after_cents ?? 0) > 0 ? `<div class="row indent"><span>Quedaron pendientes al cerrar</span><span>${c(s.tips_pending_after_cents ?? 0)}</span></div>` : ''}
   <div class="total-row"><span>Efectivo Esperado</span><span>${c(s.expected_cash_cents)}</span></div>
   ${s.closing_cash_counted_cents != null ? `<div class="total-row"><span>Efectivo Contado</span><span>${c(s.closing_cash_counted_cents)}</span></div>` : ''}
 
@@ -148,8 +223,9 @@ export function printCashReconciliation(summary: ReconSummary, sessionDate: stri
 }
 
 export function printTipDistribution(summary: ReconSummary, sessionDate: string) {
-  const td = summary.tip_distribution
+  const td = slipDist(summary)
   if (!td) return
+  const projected = isProjected(summary)
 
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Reparto de Propinas</title>
 <style>${SHARED_STYLE}
@@ -159,34 +235,40 @@ export function printTipDistribution(summary: ReconSummary, sessionDate: string)
   <div style="text-align:center">
     <img src="${venueLogo()}" class="logo" alt="${getVenue().name}" />
     <h1>${getVenue().name.toUpperCase()}</h1>
-    <div class="sub">REPARTO DE PROPINAS</div>
+    <div class="sub">REPARTO DE PROPINAS${projected ? ' (ESTIMADO)' : ''}</div>
     <div class="sub">${sessionDate}</div>
     <div class="sub">Impreso ${formatLocal(new Date())}</div>
   </div>
 
   <div class="divider-solid"></div>
 
-  <div class="section-title">Total Propinas Recibidas</div>
-  <div class="total-row"><span>TOTAL</span><span>${c(summary.total_tips_cents)}</span></div>
+  <div class="section-title">Propinas</div>
+  <div class="row"><span>De la noche</span><span>${c(summary.total_tips_cents)}</span></div>
+  ${(summary.tips_pending_in_cents ?? 0) > 0
+    ? `<div class="row"><span>Pendientes anteriores</span><span>${c(summary.tips_pending_in_cents ?? 0)}</span></div>` : ''}
+  <div class="total-row"><span>${slipTotalLabel(summary).toUpperCase()}</span><span>${c(slipTotal(summary, td))}</span></div>
 
   <div class="divider"></div>
   <div class="section-title">Reparto</div>
 
+  ${([
+    ['🏃 Piso / Meseros', td.floor_pct, td.floor_cents, td.floor_pending_cents],
+    ['🍹 Barra + Gerente', td.bar_pct, td.bar_cents, td.bar_pending_cents],
+    ['🍳 Cocina', td.kitchen_pct, td.kitchen_cents, td.kitchen_pending_cents],
+  ] as [string, number, number, number | null | undefined][]).map(([label, pct, amt, pend]) => `
   <div class="tip-role">
-    <span>🏃 Piso / Meseros<br/><small style="font-weight:normal;font-size:8px">${td.floor_pct}% de propinas</small></span>
-    <span class="amount">${c(td.floor_cents)}</span>
-  </div>
-  <div class="tip-role">
-    <span>🍹 Barra + Gerente<br/><small style="font-weight:normal;font-size:8px">${td.bar_pct}% de propinas</small></span>
-    <span class="amount">${c(td.bar_cents)}</span>
-  </div>
-  <div class="tip-role">
-    <span>🍳 Cocina<br/><small style="font-weight:normal;font-size:8px">${td.kitchen_pct}% de propinas</small></span>
-    <span class="amount">${c(td.kitchen_cents)}</span>
-  </div>
+    <span>${label}<br/><small style="font-weight:normal;font-size:8px">${pct}% de propinas</small>${(pend ?? 0) > 0
+      ? `<br/><small style="font-weight:normal;font-size:9px">pendiente${projected ? ' (est.)' : ''} ${c(pend ?? 0)}</small>` : ''}</span>
+    <span class="amount">${c(amt)}</span>
+  </div>`).join('')}
+
+  ${(td.pending_cents ?? 0) > 0 ? `
+  <div class="divider"></div>
+  <div class="row bold"><span>${projected ? 'Quedarán pendientes (estimado)' : 'Quedan pendientes'}</span><span>${c(td.pending_cents ?? 0)}</span></div>
+  <div class="footer" style="margin-top:1mm">Se pagan primero en el próximo cierre.</div>` : ''}
 
   <div class="divider-solid"></div>
-  <div class="footer">Firmar y confirmar con el gerente</div>
+  ${projected ? '' : '<div class="footer">Firmar y confirmar con el gerente</div>'}
 </body></html>`
 
   openPrint(html)

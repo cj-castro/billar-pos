@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { useEscKey } from '../../hooks/useEscKey'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -13,7 +14,7 @@ import ManagerBackButton from '../../components/ManagerBackButton'
 import client from '../../api/client'
 import { handlePrintResponse } from '../../utils/printResult'
 import toast from 'react-hot-toast'
-import { printCashReconciliation, printEnvelopeSlips, printTipDistribution, type ReconSummary } from '../../utils/printCashReconciliation'
+import { hasTipSlip, printCashReconciliation, printEnvelopeSlips, printTipDistribution, type ReconSummary } from '../../utils/printCashReconciliation'
 import EditPaymentModal from '../../components/EditPaymentModal'
 import TicketLookup from '../../components/TicketLookup'
 import { useEditPaymentTicket } from '../../hooks/useEditPaymentTicket'
@@ -21,6 +22,7 @@ import { formatMXN, pesosToCents } from '../../utils/money'
 import { formatLocal, formatLocalTime } from '../../utils/venue'
 import { useAuthStore } from '../../stores/authStore'
 import ManagerPinDialog from '../../components/ManagerPinDialog'
+import PendingTipsPanel from '../../components/PendingTipsPanel'
 
 const cents = formatMXN
 function diff(n: number) {
@@ -68,6 +70,21 @@ export default function CashSessionPage() {
   // the next manager on this screen never sees last night's figures.
   const [closedHandoff, setClosedHandoff] = useState<ClosedHandoff | null>(null)
   const leftGridRef = useRef<CashCountGridHandle>(null)
+  const countGridRef = useRef<CashCountGridHandle>(null)
+  // Zero count with tips due: resolves true = continue the close, false = recount.
+  const zeroTipsResolve = useRef<((ok: boolean) => void) | null>(null)
+  const [zeroTipsOpen, setZeroTipsOpen] = useState(false)
+  const askZeroWithTips = () => new Promise<boolean>(resolve => {
+    zeroTipsResolve.current = resolve
+    setZeroTipsOpen(true)
+  })
+  const answerZeroWithTips = (ok: boolean) => {
+    setZeroTipsOpen(false)
+    zeroTipsResolve.current?.(ok)
+    zeroTipsResolve.current = null
+    if (!ok) setTimeout(() => countGridRef.current?.focusFirst(), 0)
+  }
+  useEscKey(() => answerZeroWithTips(false), zeroTipsOpen)
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const openBtnRef = useRef<HTMLButtonElement>(null)
 
@@ -124,6 +141,16 @@ export default function CashSessionPage() {
     refetchInterval: 30000,
   })
 
+  // Pending tips balance NOW, for the history detail ("Saldo pendiente hoy"):
+  // a closed night's "left pending" is history, this is today's figure.
+  // Same query as the owner's PendingTipsPanel (MANAGER gets no moves).
+  const { data: tipDebtNow } = useQuery({
+    queryKey: ['tip-debt'],
+    queryFn: () => client.get('/cash/tip-debt').then(r => r.data),
+    enabled: !!viewingSession,
+    retry: false,
+  })
+
   // Count by denomination is on only when the server says so AND sent a table.
   const denoms: Denom[] = (status as any)?.denominations ?? []
   const countMode = (status as any)?.count_by_denomination === true && denoms.length > 0
@@ -140,8 +167,16 @@ export default function CashSessionPage() {
     () => payTips(countLines, denoms, tipPayout),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [countKey, tipPayout, denoms.length])
-  const tipsNotCovered = fullTotal > 0 && fullTotal < tipPayout
-  const tipsCentavos = !tipsNotCovered && tipPayout - tipsPaid
+  // Tips left unpaid, and why (the server applies the same rules):
+  // - not covered: the whole drawer is short of the tips (a count of 0 too);
+  // - no change: the drawer holds more, but every piece left after paying is
+  //   bigger than what is still owed (tips 150 with two 100 bills pays 100);
+  // - centavos: less than the smallest coin, it stays in the drawer, no debt.
+  const smallestCoin = denoms.length > 0 ? Math.min(...denoms.map(d => d.cents)) : 1
+  const tipsUnpaid = tipPayout - tipsPaid
+  const tipsNotCovered = tipPayout - fullTotal >= smallestCoin
+  const tipsNoChange = !tipsNotCovered && tipsUnpaid >= smallestCoin
+  const tipsCentavos = tipsUnpaid > 0 && tipsUnpaid < smallestCoin ? tipsUnpaid : 0
   const countedTotal = totalCents(afterTips, denoms)
   // "What stays" follows the POS suggestion until the manager edits it.
   const suggestedLeft = useMemo(
@@ -272,7 +307,7 @@ export default function CashSessionPage() {
       if (ms > 0) setTimeout(go, ms); else go()
     }
     run(() => printCashReconciliation(summary as ReconSummary, dateStr, new Date().toLocaleTimeString()), delayMs)
-    if (summary.total_tips_cents > 0) {
+    if (hasTipSlip(summary as ReconSummary)) {
       run(() => printTipDistribution(summary as ReconSummary, dateStr), delayMs + 800)
     }
   }
@@ -356,7 +391,10 @@ export default function CashSessionPage() {
     const fresh = await refetchSummary()
     const nowTips = (fresh.data as any)?.summary?.tip_payout_cents ?? 0
     if (nowTips !== tipPayout) return toast.error(t('cash.count.tipsChanged', { amount: cents(nowTips) }))
-    if (countedTotal === 0 && !confirm(t('cash.count.confirmCloseZero'))) return
+    if (fullTotal === 0 && tipPayout > 0) {
+      // Counted $0 before tips while tips are due: the owner may have paid tips first.
+      if (!(await askZeroWithTips())) return
+    } else if (countedTotal === 0 && !confirm(t('cash.count.confirmCloseZero'))) return
     if (!confirm(t('cash.count.confirmClose', {
       counted: cents(countedTotal), left: cents(leftTotal), envelope: cents(envelopeTotal),
     }))) return
@@ -364,6 +402,7 @@ export default function CashSessionPage() {
     try {
       const res = await client.post<CloseResponse>('/cash/close', {
         count: toApi(afterTips),
+        tips_paid_cents: tipsPaid,
         drawer_left: toApi(effectiveLeft),
         notes: closeNotes.trim() || undefined,
       })
@@ -377,6 +416,7 @@ export default function CashSessionPage() {
       setCloseNotes('')
       setCountErr(null)
       refetchAll()
+      qc.invalidateQueries({ queryKey: ['tip-debt'] })
       if (res.data?.summary) autoPrintAfterClose(res.data.summary, printedSlips ? 800 : 0)
     } catch (err: any) {
       showCountError(err, 'No se pudo cerrar la sesión')
@@ -404,7 +444,7 @@ export default function CashSessionPage() {
         const sess = status?.session
         const dateStr = sess?.date || new Date().toLocaleDateString()
         printCashReconciliation(res.data.summary as ReconSummary, dateStr, new Date().toLocaleTimeString())
-        if (res.data.summary.total_tips_cents > 0) {
+        if (hasTipSlip(res.data.summary as ReconSummary)) {
           setTimeout(() => printTipDistribution(res.data.summary as ReconSummary, dateStr), 800)
         }
       }
@@ -604,6 +644,9 @@ export default function CashSessionPage() {
 
         <TicketLookup />
 
+        {/* Owner-only: tips the drawer could not cover, open or closed register. */}
+        {isAdmin && <PendingTipsPanel registerOpen={status?.open === true} />}
+
         {/* ── BAR CLOSED: Open Session ── */}
         {!status?.open && (
           <div className="bg-slate-800 rounded-2xl p-6 mb-6 border border-slate-700">
@@ -778,9 +821,27 @@ export default function CashSessionPage() {
                                 <span className="text-slate-500 text-xs"> (incl. {cents(s.card_tips_cents)} propinas tarjeta)</span>
                               )}
                             </span>
-                            <span className="font-mono text-red-400">-{cents(s.tip_payout_cents)}</span>
+                            {/* Owner on an open register: the tips the close is projected
+                                to pay (expected cash subtracts them); else all due. */}
+                            <span className="font-mono text-red-400">-{cents(s.tips_projected_paid_cents ?? s.tip_payout_cents)}</span>
                           </div>
                         </>
+                      )}
+                      {(s.tips_debt_paid_from_drawer_cents ?? 0) > 0 && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">📤 {t('cash.pendingTips.fromDrawer')}</span>
+                          <span className="font-mono text-red-400">-{cents(s.tips_debt_paid_from_drawer_cents)}</span>
+                        </div>
+                      )}
+                      {/* Owner only (the server strips it from managers while open: it
+                          reveals the expected cash). The drawer cannot cover every tip
+                          due: the close pays what it holds, the rest stays pending. */}
+                      {!blind && (s.tips_projected_pending_cents ?? 0) > 0 && (
+                        <div className="flex justify-between" data-testid="projected-pending"
+                          title={t('cash.pendingTips.projectedPendingHelp')}>
+                          <span className="text-slate-400">⏳ {t('cash.pendingTips.projectedPending')}</span>
+                          <span className="font-mono text-amber-300">{cents(s.tips_projected_pending_cents)}</span>
+                        </div>
                       )}
                       {!blind && (
                       <div className="border-t border-slate-700 pt-2 mt-2 space-y-1">
@@ -808,6 +869,7 @@ export default function CashSessionPage() {
                         <h3 className="font-bold mb-1">{t('cash.count.countTitle')}</h3>
                         <p className="text-xs text-slate-400 mb-2">{t('cash.count.countHelp')}</p>
                         <CashCountGrid
+                          ref={countGridRef}
                           denoms={denoms}
                           value={countLines}
                           onChange={v => {
@@ -833,6 +895,11 @@ export default function CashSessionPage() {
                             {t('cash.count.tipsToPay', { amount: cents(tipPayout) })}
                             {tipDist && ` · ${t('cash.count.tipsSplit', { floor: cents(tipDist.floor_cents || 0), bar: cents(tipDist.bar_cents || 0), kitchen: cents(tipDist.kitchen_cents || 0) })}`}
                           </div>
+                          {((summary as any)?.summary?.tips_pending_in_cents ?? 0) > 0 && (
+                            <div className="text-xs text-amber-300 mt-1">
+                              {t('cash.count.tipsPendingIn', { amount: cents((summary as any).summary.tips_pending_in_cents) })}
+                            </div>
+                          )}
                           {fullTotal > 0 && Object.keys(tipLines).length > 0 && (
                             <div className="text-xs text-slate-300 mt-1">
                               {t('cash.count.tipsTakeOut')}{' '}
@@ -844,7 +911,12 @@ export default function CashSessionPage() {
                               {t('cash.count.tipsNotCovered', { missing: cents(tipPayout - fullTotal) })}
                             </div>
                           )}
-                          {!!tipsCentavos && tipsCentavos > 0 && (
+                          {tipsNoChange && (
+                            <div className="mt-2 rounded bg-amber-900/40 border border-amber-700 px-3 py-1.5 text-xs font-bold text-amber-200">
+                              {t('cash.count.tipsNoChange', { missing: cents(tipsUnpaid) })}
+                            </div>
+                          )}
+                          {tipsCentavos > 0 && (
                             <div className="text-xs text-slate-400 mt-1">{t('cash.count.tipsCentavos', { amount: cents(tipsCentavos) })}</div>
                           )}
                         </>)}
@@ -1297,6 +1369,23 @@ export default function CashSessionPage() {
           </>
         )}
 
+        {zeroTipsOpen && (
+          <div className="fixed inset-0 bg-black/70 flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4">
+            <div role="dialog" aria-modal="true" className="bg-slate-800 rounded-t-2xl sm:rounded-2xl p-6 w-full max-w-sm shadow-2xl border border-slate-600">
+              <div className="font-bold mb-2">{t('cash.count.zeroWithTipsTitle')}</div>
+              <p className="text-sm text-slate-300 mb-4">{t('cash.count.zeroWithTipsText')}</p>
+              <button autoFocus onClick={() => answerZeroWithTips(false)}
+                className="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 font-bold mb-2">
+                {t('cash.count.zeroWithTipsRecount')}
+              </button>
+              <button onClick={() => answerZeroWithTips(true)}
+                className="w-full py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm text-slate-300">
+                {t('cash.count.zeroWithTipsEmpty')}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ── Close result (blind count reveal) ── */}
         {closeResult && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
@@ -1424,8 +1513,25 @@ export default function CashSessionPage() {
                       </span>
                     </div>
                   ))}
-                  {viewingSummary.tip_payout_cents > 0 && (
-                    <div className="flex justify-between"><span className="text-slate-400">- Pago Propinas a Staff</span><span className="font-mono text-red-400">-{cents(viewingSummary.tip_payout_cents)}</span></div>
+                  {(viewingSummary.tips_paid_cents ?? viewingSummary.tip_payout_cents) > 0 && (
+                    <div className="flex justify-between"><span className="text-slate-400">- Pago Propinas a Staff</span><span className="font-mono text-red-400">-{cents(viewingSummary.tips_paid_cents ?? viewingSummary.tip_payout_cents)}</span></div>
+                  )}
+                  {viewingSummary.tips_pending_in_cents != null && viewingSummary.tips_pending_in_cents > 0 && (
+                    <div className="flex justify-between text-xs pl-3 text-slate-500"><span>{t('cash.pendingTips.histIn')}</span><span className="font-mono">{cents(viewingSummary.tips_pending_in_cents)}</span></div>
+                  )}
+                  {viewingSummary.tips_paid_cents != null && (
+                    <div className="flex justify-between text-xs pl-3 text-slate-500"><span>{t('cash.pendingTips.histPaid')}</span><span className="font-mono">{cents(viewingSummary.tips_paid_cents)}</span></div>
+                  )}
+                  {viewingSummary.tips_pending_after_cents != null && viewingSummary.tips_pending_after_cents > 0 && (
+                    <div className="flex justify-between text-xs pl-3 text-amber-400"><span>{t('cash.pendingTips.histAfter')}</span><span className="font-mono">{cents(viewingSummary.tips_pending_after_cents)}</span></div>
+                  )}
+                  {tipDebtNow && ((tipDebtNow.balance_cents ?? 0) > 0 || (viewingSummary.tips_pending_after_cents ?? 0) > 0) && (
+                    <div className="text-xs pl-3 text-slate-400" data-testid="tip-debt-today">
+                      {t('cash.pendingTips.histToday', { amount: cents(tipDebtNow.balance_cents ?? 0) })}
+                    </div>
+                  )}
+                  {(viewingSummary.tips_debt_paid_from_drawer_cents ?? 0) > 0 && (
+                    <div className="flex justify-between"><span className="text-slate-400">- {t('cash.pendingTips.fromDrawer')}</span><span className="font-mono text-red-400">-{cents(viewingSummary.tips_debt_paid_from_drawer_cents)}</span></div>
                   )}
                   <div className="flex justify-between font-bold border-t border-slate-700 pt-2"><span>Efectivo Esperado</span><span className="font-mono text-sky-300">{cents(viewingSummary.expected_cash_cents)}</span></div>
                   {viewingSummary.closing_cash_counted_cents != null && (

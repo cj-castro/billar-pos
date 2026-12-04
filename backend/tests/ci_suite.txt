@@ -28,3 +28,4 @@ test_loyalty_api
 test_ticket_lookup
 test_receipt_preview
 test_cash_entries
+test_tip_debt

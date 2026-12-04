@@ -3,10 +3,10 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt, get_jwt_identity
 from sqlalchemy import text
 from app.extensions import db
-from app.models.cash_session import CashEntry, CashEnvelope, CashSession, Expense, TipDistributionConfig
+from app.models.cash_session import CashEntry, CashEnvelope, CashSession, Expense, TipDebtMove, TipDistributionConfig
 from app.models.ticket import Ticket
 from app.models.resource import Resource
-from app.services import audit_svc, cash_count_svc, cash_entry_svc, cash_handoff_svc
+from app.services import audit_svc, cash_count_svc, cash_entry_svc, cash_handoff_svc, tip_debt_svc
 from app.services.ticket_lookup_svc import receipt_code, can_edit_payment
 from app.services.cash_count_svc import CountError
 
@@ -56,6 +56,20 @@ def _count_required(message: str):
     return jsonify({'error': 'COUNT_REQUIRED', 'message': message}), 422
 
 
+def _tips_paid_invalid():
+    return jsonify({'error': 'VALIDATION', 'field': 'tips_paid_cents',
+                    'message': 'Propinas pagadas inválidas.'}), 422
+
+
+_TIPS_UNPAID_WITH_CASH = ('Quedan propinas sin pagar y en la caja hay billetes o monedas para pagarlas. '
+                          'Paga las propinas con ese efectivo.')
+
+
+def _tips_changed():
+    return jsonify({'error': 'TIPS_CHANGED', 'field': 'tips_paid_cents',
+                    'message': 'Las propinas cambiaron. Vuelve a cargar y cierra otra vez.'}), 422
+
+
 # ── Blind count (batch C) ──────────────────────────────────────────────────────
 # While a drawer is OPEN, a MANAGER does not see sales or expected cash: they
 # count, submit the close, and only then see the expected amount and the
@@ -68,7 +82,11 @@ def _count_required(message: str):
 # not get the expected cash / difference (blind count); after the close they do,
 # because reconciling the drawer is their job.
 _SALES_FIELDS = ('total_sales_cents', 'cash_sales_cents', 'card_sales_cents')
-_BLIND_FIELDS = ('expected_cash_cents', 'cash_over_short_cents')
+# The tips an open register projects to pay (tips_projected_*) reveal the
+# expected cash whenever the drawer cannot cover the tips (projected paid =
+# cash before tips), so they are blind too.
+_BLIND_FIELDS = ('expected_cash_cents', 'cash_over_short_cents', 'tips_projected_paid_cents',
+                 'tips_projected_pending_cents', 'tip_distribution_projected')
 # Cash handoff (count by denomination): what stays in the drawer overnight is
 # owner-only, for open AND closed sessions. The next manager counts the drawer
 # blind at opening; knowing last night's "queda en caja" would let them count
@@ -266,7 +284,8 @@ def close_session():
         return jsonify({'error': 'VALIDATION', 'message': 'La nota debe ser texto.', 'field': 'notes'}), 422
     notes = (notes or '').strip() or None
     has_count = data.get('count') is not None
-    if not has_count and cash_handoff_svc.count_required():
+    required = cash_handoff_svc.count_required()
+    if not has_count and required:
         return _count_required(cash_handoff_svc.COUNT_REQUIRED_CLOSE)
 
     counted = left = None
@@ -298,6 +317,16 @@ def close_session():
                 'field': 'notes',
             }), 422
 
+    # Tips paid (pending tips, 062). Only a count close with the switch on
+    # sends them: the "count" is the drawer AFTER paying tips. A count close
+    # without tips_paid_cents (the phone) and the legacy close count all tips
+    # as paid, pending included, as before 062.
+    tips_paid = None
+    if has_count and required and 'tips_paid_cents' in data:
+        tips_paid = data['tips_paid_cents']
+        if not isinstance(tips_paid, int) or isinstance(tips_paid, bool) or tips_paid < 0:
+            return _tips_paid_invalid()
+
     # Lock the row and re-check: the counts, the envelope and the session
     # update are written in this one transaction, at most once per session.
     session = _lock_open_session(session.id)
@@ -305,14 +334,34 @@ def close_session():
         db.session.rollback()
         return jsonify({'error': 'NO_OPEN_SESSION'}), 404
 
+    closed_at = datetime.now(timezone.utc)
+    tonight_tips = sum((t.tip_cents or 0) for t in _session_tickets(session, closed_at))
+    if tips_paid is not None:
+        # Under the ledger lock, so the pending balance checked here is the
+        # one record_close pays. `counted` is the drawer after paying tips:
+        # tips may stay unpaid (a debt) only when no bill or coin left in it
+        # is small enough to pay part of them (no change), or by centavos.
+        # More than due means the tips changed while the manager was closing.
+        tip_debt_svc.lock_ledger()
+        due = tonight_tips + sum(tip_debt_svc.balances())
+        tips_err = tip_debt_svc.paid_error(tips_paid, due, counted, cur)
+        if tips_err:
+            db.session.rollback()
+            if tips_err == 'TIPS_UNPAID_WITH_CASH':
+                return jsonify({'error': tips_err, 'message': _TIPS_UNPAID_WITH_CASH}), 422
+            if tips_err == 'TIPS_CHANGED':
+                return _tips_changed()
+            return _tips_paid_invalid()
+
     envelope = None
     if has_count:
         envelope = cash_handoff_svc.record_close(session, counted, left, user_id, notes)
     else:
         session.closing_cash_counted_cents = data.get('closing_cash_counted_cents')
+    tip_debt_svc.record_close(session, tonight_tips, tips_paid, user_id)
     session.notes = notes
     session.closed_by = user_id
-    session.closed_at = datetime.now(timezone.utc)
+    session.closed_at = closed_at
     session.status = 'CLOSED'
     db.session.commit()
 
@@ -494,10 +543,19 @@ def update_tip_distribution():
     err = _require_manager()
     if err: return err
 
-    data = request.get_json()
+    data = _json_body()
+    if data is None:
+        return _bad_body()
     floor = data.get('floor_pct', 30)
     bar = data.get('bar_pct', 40)
     kitchen = data.get('kitchen_pct', 30)
+
+    # Each share is a whole number 0..100: a negative share would write a
+    # negative area into the pending-tips ledger.
+    for field, value in (('floor_pct', floor), ('bar_pct', bar), ('kitchen_pct', kitchen)):
+        if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
+            return jsonify({'error': 'VALIDATION', 'field': field,
+                            'message': 'Cada porcentaje debe ser un número entero entre 0 y 100.'}), 422
 
     if floor + bar + kitchen != 100:
         return jsonify({'error': 'Percentages must sum to 100'}), 422
@@ -512,6 +570,108 @@ def update_tip_distribution():
     cfg.updated_at = datetime.now(timezone.utc)
     db.session.commit()
     return jsonify(cfg.to_dict())
+
+
+# ── Pending tips (propinas pendientes) ─────────────────────────────────────────
+
+@cash_bp.route('/tip-debt', methods=['GET'])
+@jwt_required()
+def get_tip_debt():
+    """The tips owed to staff because the drawer could not pay them at a close.
+    MANAGER or ADMIN see the balance per area; only ADMIN sees the moves."""
+    err = _require_manager()
+    if err: return err
+    floor, bar, kitchen = tip_debt_svc.balances()
+    body = {'balance_cents': floor + bar + kitchen, 'floor_cents': floor,
+            'bar_cents': bar, 'kitchen_cents': kitchen}
+    if get_jwt().get('role') == 'ADMIN':
+        rows = (TipDebtMove.query.order_by(TipDebtMove.created_at.desc(), TipDebtMove.id.desc())
+                .limit(50).all())
+        body['moves'] = [m.to_dict() for m in rows]
+    return jsonify(body)
+
+
+@cash_bp.route('/tip-debt/payments', methods=['POST'])
+@jwt_required()
+def pay_tip_debt():
+    """The owner pays pending tips. ADMIN only, with a manager PIN. The amount
+    comes off each area in proportion to its balance.
+
+    source: 'OUTSIDE' (default; money from outside the drawer: the owner's
+    pocket or the safe) writes PAID_BY_OWNER with no session. 'DRAWER' (cash
+    taken from the open register) writes PAID_FROM_DRAWER on that register,
+    whose expected cash then subtracts it, so its close is not short."""
+    if get_jwt().get('role') != 'ADMIN':
+        return jsonify({'error': 'FORBIDDEN'}), 403
+    from app.api.auth import verify_manager_pin
+    user_id = get_jwt_identity()
+
+    data = _json_body()
+    if data is None:
+        return _bad_body()
+    amount = data.get('amount_cents')
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount < 1:
+        return _tip_debt_amount_invalid()
+    note = data.get('note')
+    note = note.strip() if isinstance(note, str) else ''
+    if not 1 <= len(note) <= 500:
+        return jsonify({'error': 'VALIDATION', 'field': 'note',
+                        'message': 'La nota es obligatoria (1 a 500 caracteres).'}), 422
+    source = data.get('source')
+    if source is None:
+        source = 'OUTSIDE'
+    if not isinstance(source, str) or source not in ('OUTSIDE', 'DRAWER'):
+        return jsonify({'error': 'VALIDATION', 'field': 'source', 'message': 'Origen inválido.'}), 422
+    if source == 'DRAWER' and _current_session() is None:
+        return _tip_debt_no_open_session()
+
+    pin = data.get('pin')
+    approver = verify_manager_pin(pin) if isinstance(pin, str) else None
+    if approver is None:
+        audit_svc.log(user_id, 'TIP_DEBT_BAD_PIN', 'tip_debt', None, ip_address=request.remote_addr)
+        db.session.commit()
+        return jsonify({'error': 'INVALID_PIN', 'message': 'PIN incorrecto'}), 401
+
+    # Lock order everywhere: session row, then ledger (as close_session).
+    # DRAWER: lock the open register's row first; if it closed meanwhile, the
+    # cash can no longer come from it. Then lock the ledger BEFORE reading the
+    # balance, so a close that runs at the same time cannot spend the same
+    # debt. OUTSIDE locks no cash_sessions row.
+    session_id = None
+    if source == 'DRAWER':
+        current = _current_session()
+        register = _lock_open_session(current.id) if current is not None else None
+        if register is None:
+            db.session.rollback()
+            return _tip_debt_no_open_session()
+        session_id = register.id
+    tip_debt_svc.lock_ledger()
+    bal = tip_debt_svc.balances()
+    if amount > sum(bal):
+        db.session.rollback()
+        return _tip_debt_amount_invalid()
+    f, b, k = tip_debt_svc.split_by_balance(amount, bal)
+    kind = tip_debt_svc.PAID_FROM_DRAWER if source == 'DRAWER' else tip_debt_svc.PAID_BY_OWNER
+    move = TipDebtMove(kind=kind, session_id=session_id,
+                       floor_cents=-f, bar_cents=-b, kitchen_cents=-k, amount_cents=-amount,
+                       note=note, created_by=user_id, authorized_by=approver.id)
+    db.session.add(move)
+    db.session.flush()
+    db.session.refresh(move)
+    audit_svc.log(user_id, 'TIP_DEBT_PAID_BY_OWNER', 'tip_debt_move', move.id,
+                  after={**move.to_dict(), 'source': source}, ip_address=request.remote_addr)
+    db.session.commit()
+    return jsonify(move.to_dict()), 201
+
+
+def _tip_debt_no_open_session():
+    return jsonify({'error': 'NO_OPEN_SESSION',
+                    'message': 'No hay caja abierta: este pago tiene que salir de fuera de la caja.'}), 422
+
+
+def _tip_debt_amount_invalid():
+    return jsonify({'error': 'VALIDATION', 'field': 'amount_cents',
+                    'message': 'El monto debe ser entre $0.01 y lo pendiente.'}), 422
 
 
 # ── Session Tickets ────────────────────────────────────────────────────────────
@@ -559,8 +719,9 @@ def _ticket_summary(t: Ticket):
     }
 
 
-def _build_summary(session: CashSession, tip_cfg=None):
-    """Compute reconciliation numbers for a cash session.
+def _session_tickets(session: CashSession, until=None):
+    """The CLOSED tickets of a session: opened at or after its opening and,
+    when `until` is given (its closing time), at or before it.
 
     Tickets are attributed to the session in which they were OPENED,
     not when they were closed — so a ticket opened at 11 pm Sunday
@@ -570,9 +731,15 @@ def _build_summary(session: CashSession, tip_cfg=None):
         Ticket.status == 'CLOSED',
         Ticket.opened_at >= session.opened_at,
     )
-    if session.closed_at:
-        tickets = tickets.filter(Ticket.opened_at <= session.closed_at)
-    tickets = tickets.all()
+    if until:
+        tickets = tickets.filter(Ticket.opened_at <= until)
+    return tickets.all()
+
+
+def _build_summary(session: CashSession, tip_cfg=None):
+    """Compute reconciliation numbers for a cash session (tickets: see
+    _session_tickets)."""
+    tickets = _session_tickets(session, session.closed_at)
 
     cash_tickets = [t for t in tickets if t.payment_type == 'CASH']
     card_tickets = [t for t in tickets if t.payment_type == 'CARD']
@@ -651,39 +818,116 @@ def _build_summary(session: CashSession, tip_cfg=None):
     total_expenses = cash_expenses + card_expenses
 
     # Bar policy (since 2026-04-26): all tips — both cash and card — are paid
-    # out to staff in cash from the register at close. We auto-deduct the full
-    # tip total so expected_cash reflects what should physically remain in the
+    # out to staff in cash from the register at close. We auto-deduct the
+    # tips so expected_cash reflects what should physically remain in the
     # drawer after tip payouts. This eliminates the daily phantom shortfall
     # that came from card tips leaving the register without a matching expense.
-    tip_payout = total_tips
+    #
+    # Pending tips (062): tips the drawer could not pay are a debt, paid first
+    # at the next close. tip_payout = tonight's tips + the debt carried in
+    # (pending_in: the live balance while OPEN, the stored one once closed;
+    # 0 for closes before 062). A close since 062 stores the tips actually
+    # paid, and expected cash subtracts THAT (no false surplus when the
+    # drawer could not cover the tips); a legacy close subtracts tip_payout;
+    # an OPEN register subtracts the tips it projects to pay (below).
+    if session.status == 'OPEN':
+        debt = tip_debt_svc.balances()
+        pending_in = sum(debt)
+    else:
+        pending_in = session.tips_pending_in_cents or 0
+        debt = tip_debt_svc.balances_before_close(session) if pending_in else (0, 0, 0)
+    tip_payout = total_tips + pending_in
+    # Pending tips the owner paid with cash from THIS register before its
+    # close (PAID_FROM_DRAWER). The cash left the drawer, and the close pays
+    # that much less pending (pending_in above is already smaller), so expected
+    # cash subtracts it, open or closed. A separate line on the corte; not part
+    # of the signed tip slip. The analytics view subtracts the same.
+    drawer_tips = tip_debt_svc.drawer_paid_cents(session.id)
 
     # Cash put into the drawer (from the safe, the owner, ...) counts too.
     entries = session.entries.order_by(CashEntry.created_at.desc()).all()
     cash_in = sum(e.amount_cents for e in entries)
 
-    expected_cash = (
+    # What the drawer should hold before paying tips.
+    cash_before_tips = (
         session.opening_fund_cents
         + cash_sales
         + cash_tips
         - cash_expenses
-        - tip_payout
+        - drawer_tips
         + cash_in
     )
+    # Tips paid at the close. Closed: the stored tips paid (since 062), else
+    # tip_payout (legacy). OPEN: a projection. The close pays what the
+    # drawer holds, never more than is due, and the rest becomes debt, so an
+    # open register must not assume every tip due is paid (fund 800, card
+    # tips 985.20 read "expected -185.20"; the close pays 800, expected 0).
+    # Unpaid tips below the smallest coin count as paid, as at the close.
+    # tip_payout stays "all due": the close screen picks the bills from it.
+    # Only a count close (switch on, a currency with bills and coins) can
+    # leave tips pending; the legacy close pays everything due, so without
+    # the count the projection is the old rule (all due paid, none pending).
+    projected_paid = projected_pending = None
+    if session.status == 'OPEN':
+        if cash_handoff_svc.count_required():
+            projected_paid, projected_pending = tip_debt_svc.projected_paid(
+                tip_payout, cash_before_tips, tip_debt_svc.smallest_coin_cents())
+        else:
+            projected_paid, projected_pending = tip_payout, 0
+        tips_out = projected_paid
+    else:
+        tips_out = session.tips_paid_cents if session.tips_paid_cents is not None else tip_payout
+    expected_cash = cash_before_tips - tips_out
     cash_over_short = None
     if session.closing_cash_counted_cents is not None:
         cash_over_short = session.closing_cash_counted_cents - expected_cash
 
-    # Tip distribution breakdown
-    tip_distribution = None
+    # Tip distribution: the slip staff sign. floor/bar/kitchen_cents are what
+    # each area is to be paid (open: tonight's share + its pending) or was
+    # paid (closed since 062: adds up to tips_paid_cents); the *_pending_cents
+    # are what each area is still owed after that close (null while open).
+    # Closes before 062 keep the old split of tonight's tips.
+    tip_distribution = tip_distribution_projected = None
     if tip_cfg:
+        pct = (tip_cfg.floor_pct, tip_cfg.bar_pct, tip_cfg.kitchen_pct)
+        pay, pend = tip_debt_svc.area_slip(session, total_tips, pct, debt)
+        if pay is None:
+            pay = tuple(round(total_tips * p / 100) for p in pct)
+            total = total_tips
+        else:
+            total = sum(pay)
         tip_distribution = {
             'floor_pct': tip_cfg.floor_pct,
             'bar_pct': tip_cfg.bar_pct,
             'kitchen_pct': tip_cfg.kitchen_pct,
-            'floor_cents': round(total_tips * tip_cfg.floor_pct / 100),
-            'bar_cents': round(total_tips * tip_cfg.bar_pct / 100),
-            'kitchen_cents': round(total_tips * tip_cfg.kitchen_pct / 100),
+            'floor_cents': pay[0],
+            'bar_cents': pay[1],
+            'kitchen_cents': pay[2],
+            'total_cents': total,
+            'floor_pending_cents': pend[0] if pend else None,
+            'bar_pending_cents': pend[1] if pend else None,
+            'kitchen_pending_cents': pend[2] if pend else None,
+            'pending_cents': sum(pend) if pend else None,
         }
+        # OPEN register, owner only (blind): what each area would be paid
+        # and still be owed if the close paid exactly projected_paid. The
+        # same dry run record_close writes (tip_debt_svc.allocate).
+        if projected_paid is not None:
+            alloc = tip_debt_svc.allocate(total_tips, projected_paid, debt, pct)
+            pay, pend = alloc['pay'], alloc['pending']
+            tip_distribution_projected = {
+                'floor_pct': tip_cfg.floor_pct,
+                'bar_pct': tip_cfg.bar_pct,
+                'kitchen_pct': tip_cfg.kitchen_pct,
+                'floor_cents': pay[0],
+                'bar_cents': pay[1],
+                'kitchen_cents': pay[2],
+                'total_cents': sum(pay),
+                'floor_pending_cents': pend[0],
+                'bar_pending_cents': pend[1],
+                'kitchen_pending_cents': pend[2],
+                'pending_cents': sum(pend),
+            }
 
     return {
         'ticket_count': len(tickets),
@@ -697,6 +941,13 @@ def _build_summary(session: CashSession, tip_cfg=None):
         'cash_expenses_cents': cash_expenses,
         'card_expenses_cents': card_expenses,
         'tip_payout_cents': tip_payout,
+        'tips_pending_in_cents': pending_in,
+        'tips_paid_cents': session.tips_paid_cents,
+        'tips_pending_after_cents': session.tips_pending_after_cents,
+        'tips_debt_paid_from_drawer_cents': drawer_tips,
+        'tips_projected_paid_cents': projected_paid,
+        'tips_projected_pending_cents': projected_pending,
+        'tip_debt': {'floor_cents': debt[0], 'bar_cents': debt[1], 'kitchen_cents': debt[2]},
         'opening_fund_cents': session.opening_fund_cents,
         'expected_cash_cents': expected_cash,
         'closing_cash_counted_cents': session.closing_cash_counted_cents,
@@ -705,6 +956,7 @@ def _build_summary(session: CashSession, tip_cfg=None):
         'cash_in_cents': cash_in,
         'cash_entries': [e.to_dict() for e in entries],
         'tip_distribution': tip_distribution,
+        'tip_distribution_projected': tip_distribution_projected,
     }
 
 

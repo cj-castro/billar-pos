@@ -227,16 +227,29 @@ running balance.
 - Paying order at close: pending tips first (oldest debt), then the night's
   tips. The close screen shows "Propinas pendientes de noches anteriores: $X"
   inside the tips to pay.
-- Tips may be left unpaid only when the drawer is empty after paying tips:
-  less than the smallest coin is left. The close sends the tips paid; the
-  backend checks `paid <= due` and, when `paid < due`, that the "after tips"
-  count is below the smallest coin. Otherwise it refuses the close. This
-  stops a manager from leaving tips unpaid while keeping cash in the drawer.
-  The existing centavos rule stays as it is (centavos that coins cannot pay
-  stay in the drawer and are not a debt).
+- Tips may be left unpaid only when no bill or coin left in the drawer can
+  pay part of them: the drawer is empty, or every piece left is bigger than
+  the unpaid amount (no change; for example tips $150 with two $100 bills
+  pays $100 and $50 stays pending). The close sends the tips paid; the
+  backend checks `paid <= due` and, when unpaid tips are at least the
+  smallest coin, refuses the close if a piece left in the "after tips" count
+  is not bigger than them. This stops a manager from leaving tips unpaid
+  while keeping cash that could pay them. The existing centavos rule stays
+  as it is (centavos that coins cannot pay stay in the drawer and are not a
+  debt).
 - Expected cash subtracts the tips PAID, not the tips due: opening fund + cash
   sales + cash tips − cash expenses + cash entries − tips paid. The false
   surplus disappears.
+- While the register is still open, the tips paid are not known yet, so the
+  POS projects them: the close will pay what the drawer holds, never more than
+  is due, and the rest becomes pending (unpaid tips below the smallest coin
+  count as paid, as at the close). This applies only with the count by bill
+  and coin on; without it the close pays everything due, and so does the
+  projection. Expected cash on an open register subtracts
+  this projection, not everything due (CJ's hand check: fund $800 and card tips
+  $985.20 showed "expected −$185.20"; now $0, with $185.20 to stay pending).
+  Only the owner sees the projection ("Quedarán pendientes (estimado)"), because
+  it reveals the expected cash during the manager's blind count.
 - Owner action "Pagar propinas pendientes" (owner only, PIN, amount, note,
   audited): the owner pays some or all of the pending balance from outside the
   drawer, for example at the end of the week. It lowers the balance and does
@@ -264,6 +277,18 @@ paid.
 The phone's close (old order: pay tips, then count) is treated as all tips
 paid. To carry tips over from the phone, the app must send the tips actually
 paid, as the web close does.
+
+### Addendum (CJ, 2026-12-03, after testing the copy)
+
+- **Paying pending tips from the drawer.** "Pagar propinas pendientes" asks where the
+  cash comes from: "De la caja de hoy" (only while a register is open) or "De fuera"
+  (the owner's pocket or the safe, as before). From the drawer, the payment counts as
+  cash out of that register: expected cash subtracts it, and the summary, history and
+  printed corte show it. CJ chose this after paying pending tips with cash from the
+  night's sales, which the POS had no way to record.
+- **Clear history.** A closed night's "pending left" is what was owed when THAT night
+  closed. The history labels it "Quedaron pendientes al cerrar" and shows the current
+  balance next to it ("Saldo pendiente hoy"), so a paid debt does not look unpaid.
 
 ---
 
@@ -378,8 +403,9 @@ nothing breaks.
 5. In screen mode, reprint still needs the manager PIN and is audited.
 6. Only the owner can delete a cash entry, also on a closed night, and it is
    audited.
-7. Tips can be left unpaid only when the drawer is empty after paying tips.
-   Otherwise the close is refused.
+7. Tips can be left unpaid only when no bill or coin left in the drawer can
+   pay part of them (empty drawer, or no change: every piece left is bigger
+   than what is owed). Otherwise the close is refused.
 8. The owner can pay pending tips from outside the drawer ("Pagar propinas
    pendientes"), for example at the end of a week.
 9. Carrying tips over needs the "count by bill and coin" switch on. With it

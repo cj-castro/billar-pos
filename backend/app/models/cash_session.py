@@ -35,6 +35,13 @@ class CashSession(db.Model):
     opened_at = db.Column(db.DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     closed_at = db.Column(db.DateTime(timezone=True))
     notes = db.Column(db.Text)
+    # Tips at the close (062). NULL = closed before this feature, or not
+    # closed yet. due = that night's tips + pending_in; paid = what left the
+    # drawer as tips; pending_after = due - paid (the debt after the close).
+    tips_due_cents = db.Column(db.Integer)
+    tips_paid_cents = db.Column(db.Integer)
+    tips_pending_in_cents = db.Column(db.Integer)
+    tips_pending_after_cents = db.Column(db.Integer)
 
     opener = db.relationship('User', foreign_keys=[opened_by])
     closer = db.relationship('User', foreign_keys=[closed_by])
@@ -53,6 +60,54 @@ class CashSession(db.Model):
             'opened_at': self.opened_at.isoformat() if self.opened_at else None,
             'closed_at': self.closed_at.isoformat() if self.closed_at else None,
             'notes': self.notes,
+            'tips_due_cents': self.tips_due_cents,
+            'tips_paid_cents': self.tips_paid_cents,
+            'tips_pending_in_cents': self.tips_pending_in_cents,
+            'tips_pending_after_cents': self.tips_pending_after_cents,
+        }
+
+
+class TipDebtMove(db.Model):
+    """One change of the pending-tips balance (062), per area. Signed: + owed
+    to staff, - paid to staff. The balance of an area is the sum of its moves.
+    OWED_AT_CLOSE and PAID_AT_CLOSE belong to a close (session_id);
+    PAID_BY_OWNER is the owner paying from outside the drawer (no session);
+    PAID_FROM_DRAWER is the owner paying with cash taken from the open
+    register (session_id = that register; its expected cash subtracts it)."""
+    __tablename__ = 'tip_debt_moves'
+    __table_args__ = (
+        db.CheckConstraint("kind IN ('OWED_AT_CLOSE','PAID_AT_CLOSE','PAID_BY_OWNER','PAID_FROM_DRAWER')",
+                           name='ck_tip_debt_moves_kind'),
+        db.CheckConstraint('amount_cents = floor_cents + bar_cents + kitchen_cents',
+                           name='ck_tip_debt_moves_sum'),
+        db.Index('ix_tip_debt_moves_session_id', 'session_id'),
+    )
+
+    id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    kind = db.Column(db.String(20), nullable=False)
+    session_id = db.Column(db.String(36), db.ForeignKey('cash_sessions.id'))
+    floor_cents = db.Column(db.Integer, nullable=False)
+    bar_cents = db.Column(db.Integer, nullable=False)
+    kitchen_cents = db.Column(db.Integer, nullable=False)
+    amount_cents = db.Column(db.Integer, nullable=False)
+    note = db.Column(db.Text)
+    created_by = db.Column(db.String(36), db.ForeignKey('users.id'), nullable=False)
+    authorized_by = db.Column(db.String(36), db.ForeignKey('users.id'))
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, server_default=db.func.now())
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'kind': self.kind,
+            'session_id': self.session_id,
+            'floor_cents': self.floor_cents,
+            'bar_cents': self.bar_cents,
+            'kitchen_cents': self.kitchen_cents,
+            'amount_cents': self.amount_cents,
+            'note': self.note,
+            'created_by': self.created_by,
+            'authorized_by': self.authorized_by,
+            'created_at': self.created_at.isoformat() if self.created_at else None,
         }
 
 
