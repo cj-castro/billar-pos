@@ -21,7 +21,6 @@ Endpoints:
   Bottle / box opening:
     POST   /inventory/<item_id>/open-bottle
     POST   /inventory/<item_id>/open-box
-    GET    /inventory/open-boxes
 
   Insumos Base (recipe links):
     GET    /inventory/insumos-base/<menu_item_id>
@@ -878,8 +877,8 @@ def adjust_inventory(item_id):
             return jsonify({'error': 'NOT_FOUND', 'message': msg}), 404
         if 'WOULD_GO_NEGATIVE' in msg or 'WASTE_EXCEEDS_STOCK' in msg:
             return jsonify({'error': 'WOULD_GO_NEGATIVE', 'message': msg}), 422
-        if msg.startswith('OPEN_TO_ADD'):
-            return jsonify({'error': 'OPEN_TO_ADD', 'message': msg}), 422
+        if msg.startswith(('OPEN_TO_ADD', 'PORTION_TO_ADD')):
+            return jsonify({'error': msg.split(':', 1)[0], 'message': msg}), 422
         return jsonify({'error': 'VALIDATION', 'message': msg}), 422
 
 

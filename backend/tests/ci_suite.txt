@@ -29,3 +29,5 @@ test_ticket_lookup
 test_receipt_preview
 test_cash_entries
 test_tip_debt
+test_portion_pack_guard
+test_063_bola8_migration
