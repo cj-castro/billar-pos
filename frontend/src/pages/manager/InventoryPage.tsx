@@ -14,6 +14,7 @@ import { formatMXN, formatUnitCost } from '../../utils/money'
 import { PesoInput } from '../../components/PesoInput'
 import { CostEntry, packMissing } from '../../components/CostEntry'
 import PortionDialog from '../../components/PortionDialog'
+import ReplaceItemDialog, { type ItemUsage } from '../../components/ReplaceItemDialog'
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -281,6 +282,7 @@ export default function InventoryPage() {
   const [adjusting, setAdjusting] = useState<InventoryItem | null>(null)
   const [openingBottle, setOpeningBottle] = useState<InventoryItem | null>(null)
   const [portioning, setPortioning] = useState<InventoryItem | null>(null)   // batch E8
+  const [replacing, setReplacing] = useState<{ item: InventoryItem; usage: ItemUsage } | null>(null)
   const [openingBox, setOpeningBox] = useState<InventoryItem | null>(null)
   // Set when the server answers 409 STILL_HAS_UNITS (our list was stale);
   // the next click then confirms.
@@ -643,6 +645,12 @@ export default function InventoryPage() {
   }
 
   const handleDelete = async (item: InventoryItem) => {
+    // Still used by a dish, modifier or portion pack? Then every use moves to a
+    // replacement first (ReplaceItemDialog) -- never a silent recipe wipe.
+    try {
+      const u = await client.get(`/inventory/${item.id}/usage`)
+      if (u.data?.in_use) { setReplacing({ item, usage: u.data }); return }
+    } catch (err: any) { toast.error(err.response?.data?.message || t('replace.checkFailed')); return }
     if (!window.confirm(t('inventory.deleteConfirm', { name: item.name }))) return
     try {
       const res = await client.delete(`/inventory/${item.id}`)
@@ -1199,6 +1207,12 @@ export default function InventoryPage() {
           isOwner={isAdmin}
           onDone={() => { setPortioning(null); qc.invalidateQueries({ queryKey: ['inventory'] }) }}
           onCancel={() => setPortioning(null)} />
+      )}
+
+      {replacing && (
+        <ReplaceItemDialog item={replacing.item as any} usage={replacing.usage}
+          onDone={() => { setReplacing(null); qc.invalidateQueries({ queryKey: ['inventory'] }) }}
+          onCancel={() => setReplacing(null)} />
       )}
 
       {/* ── Open Bottle Modal ─────────────────────────────────────────────── */}
