@@ -32,3 +32,4 @@ test_tip_debt
 test_portion_pack_guard
 test_063_bola8_migration
 test_064_bola8_res_doble_cheese
+test_item_replace

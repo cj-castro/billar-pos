@@ -10,7 +10,8 @@ Endpoints:
     GET    /inventory
     POST   /inventory
     PATCH  /inventory/<item_id>
-    DELETE /inventory/<item_id>
+    GET    /inventory/<item_id>/usage
+    DELETE /inventory/<item_id>[?replacement_id=|?replacement_name=]
 
   Stock operations:
     POST   /inventory/<item_id>/restock
@@ -39,7 +40,7 @@ from app.models.inventory import (
     InventoryItem, InventoryMovement, InsumoBase,
     UnitCatalog, SaleItemCost, OpenCigaretteBox,
 )
-from app.services import inventory_svc, audit_svc, cost_svc
+from app.services import inventory_svc, audit_svc, cost_svc, item_usage_svc
 
 inventory_bp = Blueprint('inventory', __name__)
 
@@ -559,6 +560,20 @@ def update_inventory_item(item_id):
 
     return jsonify(item.to_dict())
 
+@inventory_bp.route('/<item_id>/usage', methods=['GET'])
+@jwt_required()
+def inventory_item_usage(item_id):
+    """What still uses an item (active dishes, modifiers, portion packs) and
+    which items could replace it. ADMIN only (asked before the 🗑️ delete)."""
+    err = _require_admin(get_jwt())
+    if err:
+        return err
+    item = InventoryItem.query.get_or_404(item_id)
+    used = item_usage_svc.usage(item_id)
+    return jsonify({**used, 'in_use': item_usage_svc.in_use(used),
+                    'candidates': item_usage_svc.candidates(item) if item_usage_svc.in_use(used) else []})
+
+
 @inventory_bp.route('/<item_id>', methods=['DELETE'])
 @jwt_required()
 def delete_inventory_item(item_id):
@@ -586,9 +601,51 @@ def delete_inventory_item(item_id):
     movement_count = InventoryMovement.query.filter_by(inventory_item_id=item_id).count()
     cost_count = SaleItemCost.query.filter_by(inventory_item_id=item_id).count()
 
+    # ── Still used? Refuse, or move every use to the replacement first ────────
+    # Deleting used to drop the item from every recipe silently: the dishes
+    # kept selling without deducting it (item_usage_svc).
+    # ?replacement_id=<item> moves the uses to an existing item;
+    # ?replacement_name=<name> first creates that item as a copy (no stock).
+    replacement_id = (request.args.get('replacement_id') or '').strip()
+    replacement_name = (request.args.get('replacement_name') or '').strip()
+    moved = None
+    if replacement_id or replacement_name:
+        if replacement_id:
+            new = InventoryItem.query.with_for_update().get(replacement_id)
+            if new is None:
+                return jsonify({'error': 'NOT_FOUND', 'message': 'No existe el producto de reemplazo'}), 404
+        try:
+            if not replacement_id:
+                new = item_usage_svc.create_copy(item, replacement_name)
+                audit_svc.log(user_id, 'INVENTORY_ITEM_CREATED', 'inventory_item', new.id,
+                              after=new.to_dict(), reason=f'Creado como reemplazo de "{item.name}"')
+            moved = item_usage_svc.move_to(item, new)
+        except ValueError as e:
+            db.session.rollback()
+            code, _, msg = str(e).partition(':')
+            return jsonify({'error': code, 'message': msg.strip()}), 409
+        audit_svc.log(
+            user_id, 'INVENTORY_ITEM_REPLACED', 'inventory_item', item_id,
+            before={'name': item.name},
+            after={'replacement_id': new.id, 'replacement_name': new.name, 'created': not replacement_id, **moved},
+            reason=f'Recetas, modificadores y paquetes de "{item.name}" pasan a "{new.name}" antes de eliminarlo.',
+        )
+    else:
+        used = item_usage_svc.usage(item_id)
+        if item_usage_svc.in_use(used):
+            names = [r['name'] for r in used['recipes']] + [m['name'] for m in used['modifiers']] \
+                + [p['name'] for p in used['packs']]
+            return jsonify({
+                'error': 'ITEM_IN_USE',
+                'message': (f'"{item.name}" no se puede eliminar: lo usan {", ".join(names)}. '
+                            f'Elige un producto de reemplazo o quítalo de esas recetas primero.'),
+                **used,
+            }), 409
+
     # ── Historical item: soft-delete, preserve the ledger ─────────────────────
     if movement_count or cost_count:
         if not item.is_active:
+            db.session.rollback()
             return jsonify({
                 'error': 'ALREADY_INACTIVE',
                 'message': f'"{item.name}" ya está desactivado.',
@@ -622,12 +679,14 @@ def delete_inventory_item(item_id):
             'soft_deleted': True,
             'movements_preserved': movement_count,
             'sale_costs_preserved': cost_count,
+            'moved': moved,
             'message': (f'"{item.name}" se desactivó. Su historial de movimientos y '
                         f'costos se conserva para los reportes.'),
         })
 
     # ── Never sold: safe to hard-delete ───────────────────────────────────────
     if _d(item.stock_quantity) != 0 and request.args.get('force', '').lower() != 'true':
+        db.session.rollback()
         return jsonify({
             'error': 'ITEM_HAS_STOCK',
             'message': (f'"{item.name}" todavía tiene {float(item.stock_quantity)} en existencia. '
@@ -657,7 +716,7 @@ def delete_inventory_item(item_id):
         reason='Admin delete. Item had no movement or COGS history.',
     )
     db.session.commit()
-    return jsonify({'ok': True, 'soft_deleted': False, 'movements_deleted': 0})
+    return jsonify({'ok': True, 'soft_deleted': False, 'movements_deleted': 0, 'moved': moved})
 # @inventory_bp.route('/<item_id>', methods=['DELETE'])
 # @jwt_required()
 # def delete_inventory_item(item_id):
