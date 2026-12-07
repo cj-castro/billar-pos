@@ -69,7 +69,7 @@ def move_lines(source: Ticket, target: Ticket, moves: list[tuple[TicketLineItem,
             ticket_id=target.id, menu_item_id=item.menu_item_id, item_name=item.item_name,
             quantity=qty, unit_price_cents=item.unit_price_cents, status=item.status,
             routing_dest=item.routing_dest, sent_at=item.sent_at, served_at=item.served_at,
-            notes=item.notes, sort_order=item.sort_order, cost_snapshot_cents=item.cost_snapshot_cents,
+            notes=item.notes, omitted_items=item.omitted_items, sort_order=item.sort_order, cost_snapshot_cents=item.cost_snapshot_cents,
         )
         if hasattr(item, 'kds_sent_quantity') and item.kds_sent_quantity is not None:
             sent = min(int(item.kds_sent_quantity), qty)

@@ -137,5 +137,81 @@ with app.app_context():
     tid = open_ticket()
     check('helper open_ticket returns an id', bool(tid))
 
+    # ── 2. Stock engine leaves omitted ingredients out ───────────────────────
+    from app.models.inventory import InventoryItem as _Inv
+    from app.models.menu import MenuItem as _MI
+    from app.models.ticket import TicketLineItem as _TLI
+    from app.services import inventory_svc as _isvc
+    from app.services import ticket_ops_svc as _ops
+
+    def stock(iid):
+        db.session.expire_all()
+        return float(_Inv.query.get(iid).stock_quantity)
+
+    def make_line(tid, mi_id, qty, omitted):
+        li = _TLI(ticket_id=tid, menu_item_id=mi_id, item_name='ZZ plato', quantity=qty,
+                  unit_price_cents=5000, status='PENDING', routing_dest='KITCHEN', omitted_items=omitted)
+        db.session.add(li)
+        db.session.flush()
+        return li
+
+    m2a, i2a = make_dish([('Pan', 1, 10, False), ('Salchicha', 1, 10, False), ('Cebolla', 1, 0, True)])
+    dish = _MI.query.get(m2a)
+    onion = i2a['Cebolla']
+    check('2a short omittable ingredient is a shortage without omit_ids',
+          [x.get('inventory_item_id') for x in _isvc.check_stock_for_item(dish, [], 1)] == [onion])
+    check('2a omit_ids hides that shortage', _isvc.check_stock_for_item(dish, [], 1, omit_ids=frozenset({onion})) == [])
+
+    tid2 = open_ticket()
+    omitted = [{'inventory_item_id': onion, 'name': 'Cebolla'}]
+    li = make_line(tid2, m2a, 1, omitted)
+    check('2b omitted_ids helper', _isvc.omitted_ids(li) == frozenset({onion}))
+    _isvc.consume_for_line_item(li, adm.id)
+    db.session.commit()
+    check('2b bun and sausage deducted', stock(i2a['Pan']) == 9 and stock(i2a['Salchicha']) == 9)
+    check('2b omitted onion untouched', stock(onion) == 0)
+    check('2b no movement for onion', scalar("SELECT count(*) FROM inventory_movements WHERE inventory_item_id=:i AND reference_id=:r",
+                                             i=onion, r=li.id) == 0)
+    check('2b no sale_item_costs for onion', scalar("SELECT count(*) FROM sale_item_costs WHERE inventory_item_id=:i AND ticket_line_item_id=:r",
+                                                    i=onion, r=li.id) == 0)
+
+    li.quantity = 2
+    _isvc.consume_for_line_item(li, adm.id, units=1)
+    db.session.commit()
+    check('2c quantity increase deducts others, onion still untouched',
+          stock(i2a['Pan']) == 8 and stock(onion) == 0)
+
+    _isvc.reverse_for_line_item(li, adm.id)
+    db.session.commit()
+    check('2d reverse restores bun and sausage, onion unchanged',
+          stock(i2a['Pan']) == 10 and stock(i2a['Salchicha']) == 10 and stock(onion) == 0)
+
+    # 2e partial move copies omitted_items
+    src, dst = open_ticket(), open_ticket()
+    from app.models.ticket import Ticket as _T
+    ln = make_line(src, m2a, 2, omitted)
+    db.session.commit()
+    res = _ops.move_lines(_T.query.get(src), _T.query.get(dst), [(ln, 1)])
+    db.session.commit()
+    newln = _TLI.query.get(res[0]['new_line_item_id'])
+    check('2e partial move copies omitted_items', newln.omitted_items == ln.omitted_items == omitted,
+          str(newln.omitted_items))
+
+    # Modifier rules are never skipped, even for an omitted inventory item
+    from app.models.menu import Modifier, ModifierGroup
+    from app.models.inventory import ModifierInventoryRule
+    grp = ModifierGroup(name=f'ZZ g {tag}')
+    db.session.add(grp)
+    db.session.flush()
+    mod = Modifier(modifier_group_id=grp.id, name='ZZ extra cebolla', price_cents=0)
+    db.session.add(mod)
+    db.session.flush()
+    db.session.add(ModifierInventoryRule(modifier_id=mod.id, inventory_item_id=onion, quantity=1))
+    db.session.commit()
+    need = _isvc._needed_for(m2a, [{'modifier_id': mod.id}], 1, omit_ids=frozenset({onion}))
+    check('2f modifier rule for an omitted item is still counted', float(need.get(onion, 0)) == 1.0, str(need))
+    need = _isvc._needed_for(m2a, [], 1, omit_ids=frozenset({onion}))
+    check('2f recipe row for the omitted item is skipped', onion not in need, str(need))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

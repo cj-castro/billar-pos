@@ -575,15 +575,26 @@ def restock_food_portions(
 
 # ── Sale Deduction + COGS ─────────────────────────────────────────────────────
 
-def _needed_for(menu_item_id: str, modifiers_data: list, quantity: int = 1) -> dict:
+def omitted_ids(line_item) -> frozenset:
+    """Inventory item ids a line was sold without ("servir sin")."""
+    return frozenset(o['inventory_item_id'] for o in (line_item.omitted_items or [])
+                     if o.get('inventory_item_id'))
+
+
+def _needed_for(menu_item_id: str, modifiers_data: list, quantity: int = 1,
+                omit_ids: frozenset = frozenset()) -> dict:
     """Aggregate {inventory_item_id: quantity} for a prospective sale.
 
     Recipe (InsumoBase) plus modifier rules, with split_modifier_qty applied.
     Extracted so the pre-check and the deduction cannot drift apart.
+    Recipe rows whose inventory item is in omit_ids are left out (the dish is
+    served without them); modifier rules are never skipped.
     """
     needed: dict[str, Decimal] = {}
 
     for ing in InsumoBase.query.filter_by(menu_item_id=menu_item_id).all():
+        if ing.inventory_item_id in omit_ids:
+            continue
         qty = _d(ing.quantity) * quantity
         needed[ing.inventory_item_id] = needed.get(ing.inventory_item_id, Decimal(0)) + qty
 
@@ -626,7 +637,8 @@ def _needed_for(menu_item_id: str, modifiers_data: list, quantity: int = 1) -> d
 
 def check_stock_for_item(menu_item, modifiers_data: list, quantity: int = 1,
                          performed_by: str | None = None,
-                         reference_id: str | None = None) -> list:
+                         reference_id: str | None = None,
+                         omit_ids: frozenset = frozenset()) -> list:
     """Check stock availability before allowing a sale. Acquires row locks.
 
     Locks every row the sale may touch — ingredients, modifier items, and any
@@ -648,11 +660,13 @@ def check_stock_for_item(menu_item, modifiers_data: list, quantity: int = 1,
             CONVERSION_OUT/IN pair it triggers, so an auto-opened bottle is
             traceable to the order that opened it. add_item generates the line
             id up front precisely so it can pass it here.
+        omit_ids: inventory item ids the dish is served without; their recipe
+            rows are not checked or locked.
 
     Returns:
-        List of shortage dicts {name, available, needed}. Empty = all in stock.
+        List of shortage dicts {name, inventory_item_id, available, needed}. Empty = all in stock.
     """
-    needed = _needed_for(menu_item.id, modifiers_data, quantity)
+    needed = _needed_for(menu_item.id, modifiers_data, quantity, omit_ids)
     if not needed:
         return []
 
@@ -660,19 +674,20 @@ def check_stock_for_item(menu_item, modifiers_data: list, quantity: int = 1,
         locked = _ensure_available(needed, performed_by, reference_id=reference_id)
     except ValueError as exc:
         # A recipe references an inventory item that no longer exists.
-        return [{'name': str(exc), 'available': 0, 'needed': 0}]
+        return [{'name': str(exc), 'inventory_item_id': '', 'available': 0, 'needed': 0}]
 
     shortages = []
     for inv_id in sorted(needed.keys()):
         item = locked.get(inv_id)
         if item is None:
-            shortages.append({'name': f'[missing: {inv_id}]',
+            shortages.append({'name': f'[missing: {inv_id}]', 'inventory_item_id': inv_id,
                               'available': 0, 'needed': float(needed[inv_id])})
             continue
         avail = _d(item.stock_quantity)
         if avail < needed[inv_id]:
             shortages.append({
                 'name':      item.name,
+                'inventory_item_id': inv_id,
                 'available': float(avail),
                 'needed':    float(needed[inv_id]),
             })
@@ -706,8 +721,11 @@ def consume_for_line_item(line_item, performed_by: str, units: int | None = None
 
     # Collect all deductions: {inventory_item_id, needed, insumos_base_id}
     deductions = []
+    omitted = omitted_ids(line_item)
 
     for ing in InsumoBase.query.filter_by(menu_item_id=line_item.menu_item_id).all():
+        if ing.inventory_item_id in omitted:
+            continue
         deductions.append({
             'inventory_item_id': ing.inventory_item_id,
             'needed':            _d(ing.quantity) * units,
