@@ -47,3 +47,4 @@
 063_bola8_costs_portions
 064_bola8_res_doble_cheese
 065_open_ticket_rule_ignores_requested_bill
+066_serve_without

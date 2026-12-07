@@ -1329,7 +1329,7 @@ def get_insumos_base(menu_item_id):
 def add_insumo_base():
     """Add or update an Insumos Base link (recipe). MANAGER/ADMIN only.
 
-    Body: { menu_item_id, inventory_item_id, quantity, deduction_unit_key?, notes? }
+    Body: { menu_item_id, inventory_item_id, quantity, deduction_unit_key?, notes?, can_omit? }
 
     If a link for (menu_item_id, inventory_item_id) already exists, quantity is updated.
     The DB UNIQUE constraint prevents concurrent-insert duplicates; IntegrityError is
@@ -1346,6 +1346,7 @@ def add_insumo_base():
     inventory_item_id = (data.get('inventory_item_id') or '').strip()
     quantity        = data.get('quantity', 1)
     notes           = (data.get('notes') or '').strip() or None
+    can_omit        = data.get('can_omit')   # only changed on update when sent
 
     if not menu_item_id:
         return jsonify({'error': 'VALIDATION', 'message': 'menu_item_id required'}), 422
@@ -1374,6 +1375,8 @@ def add_insumo_base():
         existing.quantity           = quantity
         existing.deduction_unit_key = deduction_unit_key
         existing.notes              = notes
+        if 'can_omit' in data:
+            existing.can_omit       = bool(can_omit)
         try:
             db.session.commit()
         except Exception:
@@ -1387,6 +1390,7 @@ def add_insumo_base():
         quantity           = quantity,
         deduction_unit_key = deduction_unit_key,
         notes              = notes,
+        can_omit           = bool(can_omit),
     )
     db.session.add(link)
     try:
@@ -1402,6 +1406,8 @@ def add_insumo_base():
             existing.quantity           = quantity
             existing.deduction_unit_key = deduction_unit_key
             existing.notes              = notes
+            if 'can_omit' in data:
+                existing.can_omit       = bool(can_omit)
             db.session.commit()
             return jsonify(existing.to_dict()), 200
         return jsonify({'error': 'CONFLICT',
