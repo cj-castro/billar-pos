@@ -333,10 +333,14 @@ def create_app(config_class=Config):
         #   - At most one active waiting-list entry per floor_ticket_id /
         #     assigned_ticket_id (active = WAITING or SEATED)
         # These are the structural backstops for findings F-1, F-3, F-8 and F-9.
+        # A ticket whose bill was requested ("cuenta solicitada") does not hold
+        # the table any more: a pool table is freed for the next group (065).
+        # Same name and definition as migration 065, so a restart never brings
+        # back the stricter rule.
         run("""
             CREATE UNIQUE INDEX IF NOT EXISTS uq_tickets_open_per_resource
             ON tickets (resource_id)
-            WHERE status = 'OPEN'
+            WHERE status = 'OPEN' AND payment_requested IS NOT TRUE
         """, 'uq_tickets_open_per_resource')
 
         run("""

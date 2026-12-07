@@ -7,7 +7,7 @@ from app.extensions import db, socketio
 from app.models.waiting_list import WaitingListEntry
 from app.models.resource import Resource, PoolTableConfig
 from app.models.ticket import Ticket, TicketLineItem, PoolTimerSession
-from app.services import audit_svc, loyalty_svc
+from app.services import audit_svc, loyalty_svc, table_svc
 # Shared with tickets.py so both transfer paths stop pool timers identically.
 # tickets.py does not import this module, so there is no import cycle.
 from app.api.tickets import _stop_active_timer
@@ -125,9 +125,7 @@ def _relocate_ticket(entry, ticket, target, user_id):
     db.session.flush()
 
     if old is not None and old.id != target.id:
-        old.status = 'AVAILABLE'
-        if old.is_temp:
-            old.is_active = False
+        table_svc.release(old, ticket)   # not if a new group holds it (065)
 
     target.status = 'IN_USE'
     ticket.resource_id = target.id
@@ -180,11 +178,7 @@ def _cancel_seated_ticket(entry, user_id):
         }), 422), False
 
     if ticket.resource_id:
-        resource = Resource.query.get(ticket.resource_id)
-        if resource:
-            resource.status = 'AVAILABLE'
-            if resource.is_temp:
-                resource.is_active = False
+        table_svc.release(Resource.query.get(ticket.resource_id), ticket)
 
     ticket.status = 'CANCELLED'
     ticket.closed_at = datetime.now(timezone.utc)
