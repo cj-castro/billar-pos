@@ -21,7 +21,7 @@ from app.models.menu import MenuItem
 from app.models.inventory import InventoryItem, SaleItemCost
 from app.models.promotion import Promotion, TicketPromoDecision
 from app.models.waiting_list import WaitingListEntry
-from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, receipt_layout_svc, settings_svc, ticket_lookup_svc, venue_svc
+from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, receipt_layout_svc, settings_svc, table_svc, ticket_lookup_svc, venue_svc
 from app.config import Config
 from app.services.venue_svc import bar_tz
 
@@ -253,6 +253,15 @@ def open_ticket():
     if resource.status == 'IN_USE':
         return jsonify({'error': 'RESOURCE_OCCUPIED',
                         'message': f'{resource.code} ya está en uso'}), 409
+    # The table says free but an open ticket still holds it: say so instead of
+    # crashing on uq_tickets_open_per_resource.
+    other = table_svc.holder(resource_id)
+    if other is not None:
+        return jsonify({'error': 'RESOURCE_OCCUPIED',
+                        'message': f'{resource.code} todavía tiene una cuenta abierta'
+                                   f'{" de " + other.customer_name if other.customer_name else ""}. '
+                                   f'Cóbrala o muévela antes de usar la mesa.',
+                        'ticket_id': other.id}), 409
 
     ticket = Ticket(resource_id=resource_id, ticket_type='TABLE', opened_by=user_id,
                     customer_name=data.get('customer_name', '').strip() or None)
@@ -961,17 +970,23 @@ def transfer_ticket(ticket_id):
     if new_resource.status == 'IN_USE':
         return jsonify({'error': 'RESOURCE_OCCUPIED',
                         'message': f'{new_resource.code} ya está en uso'}), 409
+    # The table says free but an open ticket still holds it: say so instead of
+    # crashing on uq_tickets_open_per_resource ("Transfer failed").
+    other = table_svc.holder(new_resource.id, exclude_ticket_id=ticket.id)
+    if other is not None:
+        return jsonify({'error': 'RESOURCE_OCCUPIED',
+                        'message': f'{new_resource.code} todavía tiene una cuenta abierta'
+                                   f'{" de " + other.customer_name if other.customer_name else ""}. '
+                                   f'Cóbrala o muévela antes de usar la mesa.',
+                        'ticket_id': other.id}), 409
 
     # Stop timer if leaving pool table — flush so recalculate_totals sees the charge
     if old_resource and old_resource.type == 'POOL_TABLE':
         _stop_active_timer(ticket, user_id)
         db.session.flush()
-    # Free old resource for all types
-    if old_resource:
-        old_resource.status = 'AVAILABLE'
-        # Auto-remove temp tables when ticket transfers away
-        if old_resource.is_temp:
-            old_resource.is_active = False
+    # Free old resource for all types -- unless a new group sat down there
+    # after "cuenta solicitada" (table_svc). Temp tables auto-retire.
+    table_svc.release(old_resource, ticket)
 
     # Start timer if moving to pool table
     if new_resource.type == 'POOL_TABLE':
@@ -1199,14 +1214,10 @@ def close_ticket(ticket_id):
             'tendered_cents': total_tendered,
         }), 422
 
-    # Free the resource (all types)
+    # Free the resource (all types) -- unless a new group already holds it
+    # (this bill was requested and the pool table re-used). Temp tables retire.
     if ticket.resource_id:
-        resource = Resource.query.get(ticket.resource_id)
-        if resource:
-            resource.status = 'AVAILABLE'
-            # Auto-remove temp tables when their ticket is closed
-            if resource.is_temp:
-                resource.is_active = False
+        table_svc.release(Resource.query.get(ticket.resource_id), ticket)
 
     ticket.payment_type = payment_type
     if app_total_cents is not None:
@@ -1408,11 +1419,7 @@ def cancel_ticket(ticket_id):
 
     # Free the resource. Floating tables auto-deactivate on terminate, same as close_ticket.
     if ticket.resource_id:
-        resource = Resource.query.get(ticket.resource_id)
-        if resource:
-            resource.status = 'AVAILABLE'
-            if resource.is_temp:
-                resource.is_active = False
+        table_svc.release(Resource.query.get(ticket.resource_id), ticket)
 
     ticket.status = 'CANCELLED'
     ticket.closed_at = datetime.now(timezone.utc)
@@ -1797,7 +1804,18 @@ def request_payment(ticket_id):
 def clear_payment_request(ticket_id):
     """Clear the cuenta solicitada flag (e.g. customer is still ordering)."""
     user_id = get_jwt_identity()
-    ticket = Ticket.query.get_or_404(ticket_id)
+    ticket = Ticket.query.with_for_update().get_or_404(ticket_id)
+    if ticket.status == 'OPEN' and ticket.payment_requested and ticket.resource_id:
+        resource = Resource.query.with_for_update().get(ticket.resource_id)
+        other = table_svc.holder(ticket.resource_id, exclude_ticket_id=ticket.id)
+        if other is not None:
+            # "Cuenta solicitada" freed the pool table and another group took it.
+            return jsonify({'error': 'RESOURCE_OCCUPIED',
+                            'message': f'{resource.code if resource else "La mesa"} ya la usa otra cuenta. '
+                                       f'Mueve esta cuenta a otra mesa o cóbrala.',
+                            'ticket_id': other.id}), 409
+        if resource is not None:
+            resource.status = 'IN_USE'   # the customer is still at the table
     ticket.payment_requested = False
     audit_svc.log(user_id, 'PAYMENT_REQUEST_CLEARED', 'ticket', ticket_id)
     db.session.commit()
@@ -1853,13 +1871,9 @@ def force_close_ticket(ticket_id):
     _stop_active_timer(ticket, user_id)
     db.session.flush()
 
-    # Free the resource
+    # Free the resource -- unless a new group already holds it (table_svc)
     if ticket.resource_id:
-        resource = Resource.query.get(ticket.resource_id)
-        if resource:
-            resource.status = 'AVAILABLE'
-            if resource.is_temp:
-                resource.is_active = False
+        table_svc.release(Resource.query.get(ticket.resource_id), ticket)
 
     ticket.recalculate_totals()
     ticket.status = 'CLOSED'
