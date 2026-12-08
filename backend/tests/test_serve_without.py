@@ -439,6 +439,29 @@ with app.app_context():
     db.session.execute(text("UPDATE inventory_conversions SET is_active=false WHERE id=:c"), {'c': conv_id})
     db.session.commit()
 
+    # 5i (ruling on item 1) an optional ingredient with an automatic parent is
+    # never offered, whatever the parent's stock: both at 0 -> plain 422, and
+    # the menu's stock-check does not list the dish as "Hoy sin".
+    m5i, i5i = make_dish([('Pan', 1, 10, False), ('Suelto', 1, 0, True)])
+    pack2 = _Inv(name=f'ZZ Cajetilla vacia {tag}', unit='pieza', base_unit_key='pieza', category='food',
+                 stock_quantity=0)
+    db.session.add(pack2)
+    db.session.flush()
+    conv2 = InventoryConversion(from_item_id=pack2.id, to_item_id=i5i['Suelto'], ratio=20,
+                                conversion_type='PACK_TO_LOOSE', is_automatic=True, is_active=True)
+    db.session.add(conv2)
+    db.session.commit()
+    conv2_id = conv2.id
+    r, j = add(t5, m5i)
+    check('5i optional ingredient with an automatic parent, both at 0 -> 422 without can_serve_without',
+          r.status_code == 422 and j.get('error') == 'OUT_OF_STOCK' and 'can_serve_without' not in j, str(j))
+    j = stock_check()
+    check('5i stock-check: blocked, and no "Hoy sin" for it',
+          m5i in j['blocked_items'] and m5i not in j.get('serve_without', {}),
+          str(j.get('serve_without', {}).get(m5i)))
+    db.session.execute(text("UPDATE inventory_conversions SET is_active=false WHERE id=:c"), {'c': conv2_id})
+    db.session.commit()
+
     # 5b (item 2) every recipe line optional and short -> not offered, and
     # serve_without for all of them is refused (the dish would deduct nothing).
     m5b, i5b = make_dish([('Cebolla', 1, 0, True), ('Tomate', 1, 0, True)])

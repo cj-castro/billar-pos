@@ -995,6 +995,9 @@ def stock_check():
     # Blocked dishes that can still be served without their short ingredients
     # (every short one is can_omit): {menu_item_id: [ingredient name, ...]}.
     serve_without = {}
+    # Items an automatic conversion can supply (loose cigarettes, shots): never
+    # offered as "Hoy sin", whatever the parent's stock (same as offer()).
+    auto_children = set(inventory_svc._automatic_parents(inv_qty.keys()))
     for mi in MenuItem.query.filter_by(is_active=True).all():
         rows = InsumoBase.query.filter_by(menu_item_id=mi.id).all()
         short = [ing for ing in rows
@@ -1012,6 +1015,7 @@ def stock_check():
         # to serve (serve_without_svc.offer refuses it too). Names in the same
         # order as the add-time question and the kitchen note.
         if (all(iid in optional for iid in short_ids)
+                and not (short_ids & auto_children)
                 and not serve_without_svc._leaves_nothing(by_item, short_ids)):
             serve_without[mi.id] = serve_without_svc.sort_names(
                 inv_names.get(iid, '') for iid in short_ids)

@@ -75,7 +75,10 @@ def offer(menu_item_id: str, modifiers_data: list, shortages: list[dict]) -> lis
     a can_omit recipe line of this dish and none of those ingredients is used
     by a chosen modifier. One required (or modifier, or unknown) shortage
     means None: the dish is blocked exactly as before. So does a dish whose
-    every recipe line would be left out.
+    every recipe line would be left out, and so does a short ingredient with
+    an automatic parent (a loose cigarette, a shot), whatever the parent's
+    stock: validate() always refuses those, so offering them would only lead
+    to a 409 and the question again.
     The list is sorted by name (sort_names).
     `available` is the ingredient's current stock, so the client can say
     "Se acabó" (all 0) or "No alcanza" (some left, not enough for the line).
@@ -92,6 +95,8 @@ def offer(menu_item_id: str, modifiers_data: list, shortages: list[dict]) -> lis
         out.append({'inventory_item_id': iid, 'name': s.get('name'),
                     'available': float(s.get('available') or 0)})
     if _leaves_nothing(rows, (o['inventory_item_id'] for o in out)):
+        return None
+    if inventory_svc._automatic_parents(o['inventory_item_id'] for o in out):
         return None
     return sorted(out, key=lambda o: _name_key(o['name']))
 
