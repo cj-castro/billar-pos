@@ -63,7 +63,9 @@ export function buildCategoryView<C extends { id: string }, I extends { category
     rows.push({
       category,
       items: catItems,
-      open: q !== '' || category.id === selectedId || opts.openIds.has(category.id),
+      // A search shows every match open. Otherwise the stored state decides; the page
+      // adds a category to it when its button is tapped, so its title can still close it.
+      open: q !== '' || opts.openIds.has(category.id),
     })
   }
   return { rows, selectedId, noMatchInSelected: selectedId !== null && q !== '' && rows.length === 0 }

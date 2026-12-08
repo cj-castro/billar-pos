@@ -39,10 +39,14 @@ check('todas, closed: order kept', v.rows.map(r => r.category.id).join() === 'A,
 v = view('', null, new Set(['B']))
 check('remembered open: only B open', v.rows.map(r => r.open).join() === 'false,true,false')
 
-v = view('', 'A')
-check('select: only A, open, both items',
+v = view('', 'A', new Set(['A']))
+check('select: only A, open, both items (the page marks a selected category open)',
   v.rows.length === 1 && v.rows[0].category.id === 'A' && v.rows[0].open && v.rows[0].items.length === 2
   && v.selectedId === 'A' && !v.noMatchInSelected)
+
+v = view('', 'A')
+check('selected but closed by its title: still the only row, closed',
+  v.rows.length === 1 && v.rows[0].category.id === 'A' && !v.rows[0].open)
 
 v = view('', 'gone')
 check('stale selection: falls back to Todas', v.rows.length === 3 && v.selectedId === null)

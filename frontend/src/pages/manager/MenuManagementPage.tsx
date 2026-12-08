@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { PesoInput } from '../../components/PesoInput'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import NavBar from '../../components/NavBar'
@@ -7,6 +7,7 @@ import client from '../../api/client'
 import toast from 'react-hot-toast'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../stores/authStore'
+import { buildCategoryView, loadOpenCategories, saveOpenCategories } from './menuCategoryView'
 
 function cents(n: number) { return `$${(n / 100).toFixed(2)}` }
 
@@ -25,6 +26,9 @@ export default function MenuManagementPage() {
   const [newItem, setNewItem] = useState({ ...BLANK_ITEM })
   const [saving, setSaving] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  // Category buttons (show one category) and categories that open and close
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
+  const [openIds, setOpenIds] = useState<Set<string>>(() => loadOpenCategories())
   // Confirmation dialog for deactivate
   const [confirmDeactivate, setConfirmDeactivate] = useState<any>(null)
   // Recipe management
@@ -58,6 +62,36 @@ export default function MenuManagementPage() {
     queryKey: ['modifier-groups'],
     queryFn: () => client.get('/menu/modifiers').then(r => r.data)
   })
+
+  const categoryView = useMemo(
+    () => buildCategoryView(categories as any[], items as any[], { query: searchQuery, selectedId: selectedCategoryId, openIds }),
+    [categories, items, searchQuery, selectedCategoryId, openIds],
+  )
+  const itemCountByCategory = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const i of items as any[]) counts[i.category_id] = (counts[i.category_id] || 0) + 1
+    return counts
+  }, [items])
+  const selectCategory = (id: string | null) => {
+    setSelectedCategoryId(id)
+    if (id) {
+      setOpenIds(prev => {
+        if (prev.has(id)) return prev
+        const next = new Set(prev).add(id)
+        saveOpenCategories(next)
+        return next
+      })
+    }
+  }
+  const toggleCategory = (id: string) => {
+    setOpenIds(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      saveOpenCategories(next)
+      return next
+    })
+  }
   const [newItemGroups, setNewItemGroups] = useState<string[]>([])
   const [newItemIngredients, setNewItemIngredients] = useState<{inventory_item_id: string, quantity: number, name: string, unit: string}[]>([])
   const [newIngrPick, setNewIngrPick] = useState({ inventory_item_id: '', quantity: '1' })
@@ -300,20 +334,20 @@ export default function MenuManagementPage() {
       <ManagerBackButton />
       <div className="max-w-4xl mx-auto p-4">
 
-        <div className="sticky top-0 z-20 bg-slate-950 flex items-center justify-between py-3 mb-4 border-b border-slate-800">
-          <h1 className="text-xl font-bold">🍽️ Gestión del Menú</h1>
-          <div className="flex gap-2">
-            <button onClick={() => setShowCatManager(true)} className="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-xl font-semibold text-sm">
-              🗂 Categorías
-            </button>
-            <button onClick={() => setShowAdd(true)} className="bg-sky-600 hover:bg-sky-500 px-4 py-2 rounded-xl font-semibold text-sm">
-              + Agregar Artículo
-            </button>
+        <div className="sticky top-0 z-20 bg-slate-950 pt-3 pb-3 mb-4 border-b border-slate-800">
+          <div className="flex items-center justify-between mb-3">
+            <h1 className="text-xl font-bold">🍽️ Gestión del Menú</h1>
+            <div className="flex gap-2">
+              <button onClick={() => setShowCatManager(true)} className="bg-slate-700 hover:bg-slate-600 px-4 py-2 rounded-xl font-semibold text-sm">
+                🗂 Categorías
+              </button>
+              <button onClick={() => setShowAdd(true)} className="bg-sky-600 hover:bg-sky-500 px-4 py-2 rounded-xl font-semibold text-sm">
+                + Agregar Artículo
+              </button>
+            </div>
           </div>
-        </div>
 
-        {/* Search bar */}
-        <div className="mb-4">
+          {/* Search bar */}
           <input
             type="text"
             placeholder="🔍 Buscar artículo por nombre..."
@@ -321,24 +355,45 @@ export default function MenuManagementPage() {
             onChange={e => setSearchQuery(e.target.value)}
             className="w-full bg-slate-800 border border-slate-600 rounded-xl px-4 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-sky-500"
           />
+
+          {/* Category buttons: show only one category */}
+          <div className="flex gap-2 mt-3 overflow-x-auto sm:flex-wrap pb-1" data-testid="category-buttons">
+            {[{ id: null as string | null, name: t('menuFilter.all'), count: null as number | null },
+              ...(categories as any[]).map((c: any) => ({ id: c.id as string | null, name: c.name as string, count: itemCountByCategory[c.id] || 0 }))]
+              .map(b => {
+                const selected = categoryView.selectedId === b.id
+                return (
+                  <button key={b.id ?? '__all'} type="button" aria-pressed={selected}
+                    onClick={() => selectCategory(b.id)}
+                    className={`whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg text-sm font-semibold ${selected ? 'bg-sky-600 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}>
+                    {b.name}{b.count !== null && <span className={`ml-1.5 text-xs ${selected ? 'text-sky-100' : 'text-slate-400'}`}>{b.count}</span>}
+                  </button>
+                )
+              })}
+          </div>
         </div>
 
-        {categories.map((cat: any) => {
-          const q = searchQuery.toLowerCase().trim()
-          const catItems = (items as any[]).filter((i: any) =>
-            i.category_id === cat.id && (!q || i.name.toLowerCase().includes(q))
-          )
-          if (q && catItems.length === 0) return null
+        {categoryView.noMatchInSelected && (
+          <p className="text-slate-400 text-sm mb-6">
+            {t('menuFilter.noMatchIn', { q: searchQuery.trim(), name: categoryView.rows[0]?.category.name ?? (categories as any[]).find((c: any) => c.id === categoryView.selectedId)?.name })}
+          </p>
+        )}
+
+        {categoryView.rows.map(({ category: cat, items: catItems, open }) => {
           return (
-            <div key={cat.id} className="mb-8">
-              <div className="flex items-center gap-3 mb-3">
+            <div key={cat.id} className={open ? 'mb-8' : 'mb-3'}>
+              <button type="button" onClick={() => toggleCategory(cat.id)} aria-expanded={open}
+                aria-label={t(open ? 'menuFilter.close' : 'menuFilter.open', { name: cat.name })}
+                className="w-full flex items-center gap-3 mb-3 text-left rounded-lg hover:bg-slate-900 py-1">
+                <span className="text-slate-400 w-4 text-center" aria-hidden="true">{open ? '▾' : '▸'}</span>
                 <h2 className="font-bold text-lg">{cat.name}</h2>
                 <span className={`text-xs px-2 py-0.5 rounded font-medium ${cat.routing === 'KITCHEN' ? 'bg-orange-900 text-orange-300' : 'bg-blue-900 text-blue-300'}`}>
                   {cat.routing}
                 </span>
                 <span className="text-slate-500 text-sm">{catItems.length} items</span>
-              </div>
+              </button>
 
+              {open && (
               <div className="bg-slate-800 rounded-xl overflow-hidden">
                 <table className="w-full text-sm">
                   <thead>
@@ -449,6 +504,7 @@ export default function MenuManagementPage() {
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )
         })}
