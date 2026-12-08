@@ -28,6 +28,7 @@ export default function MenuManagementPage() {
   const [searchQuery, setSearchQuery] = useState('')
   // Category buttons (show one category) and categories that open and close
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
+  const [selectedOpen, setSelectedOpen] = useState(true)
   const [openIds, setOpenIds] = useState<Set<string>>(() => loadOpenCategories())
   // Confirmation dialog for deactivate
   const [confirmDeactivate, setConfirmDeactivate] = useState<any>(null)
@@ -64,29 +65,27 @@ export default function MenuManagementPage() {
   })
 
   const categoryView = useMemo(
-    () => buildCategoryView(categories as any[], items as any[], { query: searchQuery, selectedId: selectedCategoryId, openIds }),
-    [categories, items, searchQuery, selectedCategoryId, openIds],
+    () => buildCategoryView(categories as any[], items as any[], { query: searchQuery, selectedId: selectedCategoryId, openIds, selectedOpen }),
+    [categories, items, searchQuery, selectedCategoryId, openIds, selectedOpen],
   )
   const itemCountByCategory = useMemo(() => {
     const counts: Record<string, number> = {}
     for (const i of items as any[]) counts[i.category_id] = (counts[i.category_id] || 0) + 1
     return counts
   }, [items])
+  // A category button shows that category, open, from the top of the page. It is not
+  // saved as open: only a title tap is remembered.
   const selectCategory = (id: string | null) => {
     setSelectedCategoryId(id)
-    if (id) {
-      setOpenIds(prev => {
-        if (prev.has(id)) return prev
-        const next = new Set(prev).add(id)
-        saveOpenCategories(next)
-        return next
-      })
-    }
+    setSelectedOpen(true)
+    window.scrollTo({ top: 0 })
   }
-  const toggleCategory = (id: string) => {
+  const toggleCategory = (id: string, isOpen: boolean) => {
+    if (isOpen && id === categoryView.selectedId) setSelectedOpen(false)
+    if (!isOpen && id === categoryView.selectedId) setSelectedOpen(true)
     setOpenIds(prev => {
       const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
+      if (isOpen) next.delete(id)
       else next.add(id)
       saveOpenCategories(next)
       return next
@@ -382,7 +381,7 @@ export default function MenuManagementPage() {
         {categoryView.rows.map(({ category: cat, items: catItems, open }) => {
           return (
             <div key={cat.id} className={open ? 'mb-8' : 'mb-3'}>
-              <button type="button" onClick={() => toggleCategory(cat.id)} aria-expanded={open}
+              <button type="button" onClick={() => toggleCategory(cat.id, open)} aria-expanded={open}
                 aria-label={t(open ? 'menuFilter.close' : 'menuFilter.open', { name: cat.name })}
                 className="w-full flex items-center gap-3 mb-3 text-left rounded-lg hover:bg-slate-900 py-1">
                 <span className="text-slate-400 w-4 text-center" aria-hidden="true">{open ? '▾' : '▸'}</span>

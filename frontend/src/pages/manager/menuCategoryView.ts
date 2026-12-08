@@ -51,7 +51,10 @@ export interface CategoryView<C, I> {
 export function buildCategoryView<C extends { id: string }, I extends { category_id: string; name: string }>(
   categories: C[],
   items: I[],
-  opts: { query: string; selectedId: string | null; openIds: Set<string> },
+  // selectedOpen: whether the category picked with its button is shown open for this visit
+  // (false after its title closed it). Never stored, so a button never makes a category
+  // open on later visits.
+  opts: { query: string; selectedId: string | null; openIds: Set<string>; selectedOpen?: boolean },
 ): { rows: CategoryView<C, I>[]; selectedId: string | null; noMatchInSelected: boolean } {
   const selectedId = opts.selectedId && categories.some(c => c.id === opts.selectedId) ? opts.selectedId : null
   const q = opts.query.toLowerCase().trim()
@@ -63,9 +66,10 @@ export function buildCategoryView<C extends { id: string }, I extends { category
     rows.push({
       category,
       items: catItems,
-      // A search shows every match open. Otherwise the stored state decides; the page
-      // adds a category to it when its button is tapped, so its title can still close it.
-      open: q !== '' || opts.openIds.has(category.id),
+      // A search shows every match open; a category picked with its button is open until
+      // its title closes it; otherwise the stored state decides.
+      open: q !== '' || opts.openIds.has(category.id)
+        || (category.id === selectedId && opts.selectedOpen !== false),
     })
   }
   return { rows, selectedId, noMatchInSelected: selectedId !== null && q !== '' && rows.length === 0 }
