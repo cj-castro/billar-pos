@@ -1004,12 +1004,17 @@ def stock_check():
         blocked_items.append(mi.id)
         # Same rule as serve_without_svc: optional only if EVERY recipe row of
         # the ingredient in this dish is can_omit.
-        optional = serve_without_svc._optional_ids(
-            {iid: [r for r in rows if r.inventory_item_id == iid]
-             for iid in {r.inventory_item_id for r in rows}})
-        if all(ing.inventory_item_id in optional for ing in short):
-            serve_without[mi.id] = sorted(
-                inv_names.get(ing.inventory_item_id, '') for ing in short)
+        by_item = {iid: [r for r in rows if r.inventory_item_id == iid]
+                   for iid in {r.inventory_item_id for r in rows}}
+        optional = serve_without_svc._optional_ids(by_item)
+        short_ids = {ing.inventory_item_id for ing in short}
+        # Not offered when every recipe line is short: nothing would be left
+        # to serve (serve_without_svc.offer refuses it too). Names in the same
+        # order as the add-time question and the kitchen note.
+        if (all(iid in optional for iid in short_ids)
+                and not serve_without_svc._leaves_nothing(by_item, short_ids)):
+            serve_without[mi.id] = serve_without_svc.sort_names(
+                inv_names.get(iid, '') for iid in short_ids)
 
     blocked_modifiers = []
     for mod in Modifier.query.all():
@@ -1368,6 +1373,10 @@ def add_insumo_base():
         return jsonify({'error': 'VALIDATION', 'message': 'inventory_item_id required'}), 422
     if float(quantity) <= 0:
         return jsonify({'error': 'VALIDATION', 'message': 'quantity must be > 0'}), 422
+    # A JSON boolean only: bool("false") is True, so a string would silently
+    # mark the line "se puede quitar". Absent keeps the current value.
+    if 'can_omit' in data and not isinstance(can_omit, bool):
+        return jsonify({'error': 'VALIDATION', 'message': 'can_omit must be true or false'}), 422
 
     # Resolve deduction_unit_key
     inv_item = InventoryItem.query.get(inventory_item_id)

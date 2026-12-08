@@ -44,19 +44,46 @@ def _modifier_item_ids(modifiers_data: list) -> set[str]:
     return {r.inventory_item_id for r in rules}
 
 
+def _name_key(name) -> tuple:
+    text = str(name or '')
+    return (text.casefold(), text)
+
+
+def sort_names(names) -> list:
+    """Ingredient names in alphabetical order, ignoring case.
+
+    One order for the menu's "Hoy sin", the question and the kitchen note, so
+    staff read the same list everywhere.
+    """
+    return sorted(names, key=_name_key)
+
+
+def _leaves_nothing(rows: dict[str, list], left_out) -> bool:
+    """True when leaving out `left_out` would leave no recipe line to deduct.
+
+    A dish served without EVERY recipe ingredient is not a dish, and a line
+    with nothing deducted has no sale-cost rows, which sends ticket close to
+    its full-recipe cost fallback. Never offered, never accepted.
+    """
+    return not (set(rows) - set(left_out))
+
+
 def offer(menu_item_id: str, modifiers_data: list, shortages: list[dict]) -> list[dict] | None:
     """What staff may offer to leave out, or None when the dish stays blocked.
 
     Returns [{inventory_item_id, name, available}] only when every shortage is
     a can_omit recipe line of this dish and none of those ingredients is used
     by a chosen modifier. One required (or modifier, or unknown) shortage
-    means None: the dish is blocked exactly as before.
+    means None: the dish is blocked exactly as before. So does a dish whose
+    every recipe line would be left out.
+    The list is sorted by name (sort_names).
     `available` is the ingredient's current stock, so the client can say
     "Se acabó" (all 0) or "No alcanza" (some left, not enough for the line).
     """
     if not shortages:
         return None
-    optional = _optional_ids(_recipe_rows(menu_item_id)) - _modifier_item_ids(modifiers_data)
+    rows = _recipe_rows(menu_item_id)
+    optional = _optional_ids(rows) - _modifier_item_ids(modifiers_data)
     out = []
     for s in shortages:
         iid = s.get('inventory_item_id')
@@ -64,7 +91,9 @@ def offer(menu_item_id: str, modifiers_data: list, shortages: list[dict]) -> lis
             return None
         out.append({'inventory_item_id': iid, 'name': s.get('name'),
                     'available': float(s.get('available') or 0)})
-    return out
+    if _leaves_nothing(rows, (o['inventory_item_id'] for o in out)):
+        return None
+    return sorted(out, key=lambda o: _name_key(o['name']))
 
 
 def validate(menu_item_id: str, modifiers_data: list, quantity: int,
@@ -85,10 +114,12 @@ def validate(menu_item_id: str, modifiers_data: list, quantity: int,
     on a pair of rows (deadlock). The later check re-locks rows this
     transaction already holds, which does not wait.
 
-    Auto-conversion is deliberately not attempted here: "short" compares the
-    item's own stock only. An optional ingredient that is a shot or a loose
-    cigarette (convertible from a bottle or pack) would only be offered when
-    check_stock_for_item could not convert it, so this is a plain comparison.
+    An ingredient that has an automatic parent (a loose cigarette from a pack,
+    a shot from a bottle) is refused outright: the parent may still supply it,
+    and conversion is not attempted here, so "short" could not be judged
+    without risking skipping the deduction of something actually available
+    (spec anti-goal). Refusing every request that would leave out EVERY
+    recipe line follows the same rule as offer().
     """
     wanted = list(dict.fromkeys(ids))  # unique, request order
     if not wanted:
@@ -96,6 +127,10 @@ def validate(menu_item_id: str, modifiers_data: list, quantity: int,
     rows = _recipe_rows(menu_item_id)
     optional = _optional_ids(rows) - _modifier_item_ids(modifiers_data)
     if any(iid not in optional for iid in wanted):
+        return None
+    if _leaves_nothing(rows, wanted):
+        return None
+    if inventory_svc._automatic_parents(wanted):
         return None
 
     full = inventory_svc._needed_for(menu_item_id, modifiers_data, quantity)
@@ -117,8 +152,11 @@ def validate(menu_item_id: str, modifiers_data: list, quantity: int,
 
 
 def note(names: list[str], user_note: str | None) -> str:
-    """Kitchen note: "sin a, sin b" plus " · <waiter note>" when one was typed."""
-    text = ', '.join(f'sin {n.lower()}' for n in names)
+    """Kitchen note: "sin a, sin b" plus " · <waiter note>" when one was typed.
+
+    Names are sorted (sort_names) so the note matches the menu and the question.
+    """
+    text = ', '.join(f'sin {n.lower()}' for n in sort_names(names))
     extra = str(user_note).strip() if user_note is not None else ''
     if extra:
         return f'{text} · {extra}' if text else extra

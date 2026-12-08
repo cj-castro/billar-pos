@@ -228,6 +228,10 @@ export default function MenuManagementPage() {
         menu_item_id: recipeItem.id,
         inventory_item_id: ing.inventory_item_id,
         quantity: parseFloat(ing.quantity),
+        // The upsert overwrites notes and unit with what it is sent: resend the
+        // row's own values so ticking the box changes nothing else on the line.
+        notes: ing.notes ?? null,
+        deduction_unit_key: ing.deduction_unit_key,
         can_omit: canOmit,
       })
       setRecipeIngredients(prev => prev.map(i => i.id === ing.id ? res.data : i))

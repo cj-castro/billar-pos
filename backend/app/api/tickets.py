@@ -1300,27 +1300,34 @@ def close_ticket(ticket_id):
             li.menu_item_id for li in active_items
             if li.menu_item_id and li.id not in sic_by_line
         ]
-        legacy_cost: dict = {}
+        # Cost per recipe ingredient, so a line served without some of them
+        # ("servir sin", omitted_items) is priced without those: nothing was
+        # deducted for them, so they cost nothing.
+        legacy_parts: dict = {}
         if legacy_menu_ids:
             recipe_rows = db.session.execute(
                 _text("""
-                    SELECT ib.menu_item_id,
+                    SELECT ib.menu_item_id, ib.inventory_item_id,
                            SUM(ib.quantity * ii.unit_cost_cents) AS unit_cost_cents
                     FROM insumos_base ib
                     JOIN inventory_items ii ON ii.id = ib.inventory_item_id
                     WHERE ib.menu_item_id IN :ids
-                    GROUP BY ib.menu_item_id
+                    GROUP BY ib.menu_item_id, ib.inventory_item_id
                 """),
                 {'ids': tuple(legacy_menu_ids)}
             ).mappings().all()
-            # unit cost is NUMERIC since 044: round to whole centavos, don't truncate
-            legacy_cost = {r['menu_item_id']: int(round(r['unit_cost_cents'] or 0)) for r in recipe_rows}
+            for r in recipe_rows:
+                legacy_parts.setdefault(r['menu_item_id'], []).append(
+                    (r['inventory_item_id'], r['unit_cost_cents'] or 0))
 
         for li in active_items:
             if li.id in sic_by_line:
                 li.cost_snapshot_cents = sic_by_line[li.id]
-            elif li.menu_item_id and li.menu_item_id in legacy_cost:
-                li.cost_snapshot_cents = li.quantity * legacy_cost[li.menu_item_id]
+            elif li.menu_item_id and li.menu_item_id in legacy_parts:
+                omitted = inventory_svc.omitted_ids(li)
+                unit = sum(c for iid, c in legacy_parts[li.menu_item_id] if iid not in omitted)
+                # unit cost is NUMERIC since 044: round to whole centavos, don't truncate
+                li.cost_snapshot_cents = li.quantity * int(round(unit))
 
     wl_changed = _close_linked_waiting_entry(ticket.id, user_id, terminal_status='ASSIGNED')
 

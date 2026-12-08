@@ -353,7 +353,8 @@ with app.app_context():
               r.status_code == 422 and j.get('error') == 'VALIDATION', f'{r.status_code} {j}')
     check('3i nothing added', lines_on(t3) == n_before)
 
-    # 3j empty serve_without behaves like a plain add (onion is in stock again: 100)
+    # 3j empty serve_without behaves like a plain add (onion was restocked to 100
+    # in 3e; tomato is restocked to 100 here, so nothing is short)
     db.session.execute(text("UPDATE inventory_items SET stock_quantity=100 WHERE id=:i"), {'i': to3})
     db.session.commit()
     r, j = add(t3, m3, serve_without=[], notes='bien dorado')
@@ -389,6 +390,172 @@ with app.app_context():
     check('4c all in stock -> in neither',
           m4 not in j['blocked_items'] and m4 not in j.get('serve_without', {}))
     check('4c serve_without key always present as an object', isinstance(j.get('serve_without'), dict))
+
+    # ── 5. Final-review fixes ────────────────────────────────────────────────
+    from app.models.inventory import InventoryConversion
+    from app.models.user import User as _U
+
+    def set_cost(iid, cents):
+        db.session.execute(text("UPDATE inventory_items SET unit_cost_cents=:c WHERE id=:i"), {'c': cents, 'i': iid})
+        db.session.commit()
+
+    def snapshot(line_id):
+        db.session.expire_all()
+        return scalar("SELECT cost_snapshot_cents FROM ticket_line_items WHERE id=:l", l=line_id)
+
+    def sic_sum(line_id):
+        return int(scalar("SELECT COALESCE(SUM(total_cost_cents), 0) FROM sale_item_costs WHERE ticket_line_item_id=:l",
+                          l=line_id))
+
+    def close(tid):
+        total = scalar("SELECT total_cents FROM tickets WHERE id=:t", t=tid) or 0
+        r = client.post(f'/api/v1/tickets/{tid}/close', headers=H,
+                        json={'payment_type': 'CASH', 'tendered_cents': int(total) + 100000, 'tip_cents': 0})
+        db.session.expire_all()
+        return r
+
+    # 5a (item 1) an optional ingredient that an automatic parent (a pack, a
+    # bottle) can still supply is NOT short: serve_without for it -> 409.
+    m5a, i5a = make_dish([('Pan', 1, 10, False), ('Suelto', 1, 0, True)])
+    child = i5a['Suelto']
+    pack = _Inv(name=f'ZZ Cajetilla {tag}', unit='pieza', base_unit_key='pieza', category='food', stock_quantity=5)
+    db.session.add(pack)
+    db.session.flush()
+    pack_id = pack.id
+    conv = InventoryConversion(from_item_id=pack_id, to_item_id=child, ratio=20,
+                               conversion_type='PACK_TO_LOOSE', is_automatic=True, is_active=True)
+    db.session.add(conv)
+    db.session.commit()
+    conv_id = conv.id
+    t5 = open_ticket()
+    n_before, v_before = lines_on(t5), version_of(t5)
+    r, j = add(t5, m5a, serve_without=[child])
+    check('5a optional ingredient with an automatic parent in stock -> 409 SERVE_WITHOUT_STALE',
+          r.status_code == 409 and j.get('error') == 'SERVE_WITHOUT_STALE', f'{r.status_code} {j}')
+    check('5a nothing added or deducted',
+          lines_on(t5) == n_before and version_of(t5) == v_before
+          and stock(child) == 0 and stock(pack_id) == 5 and stock(i5a['Pan']) == 10)
+    # Leave no active automatic conversion behind for later tests.
+    db.session.execute(text("UPDATE inventory_conversions SET is_active=false WHERE id=:c"), {'c': conv_id})
+    db.session.commit()
+
+    # 5b (item 2) every recipe line optional and short -> not offered, and
+    # serve_without for all of them is refused (the dish would deduct nothing).
+    m5b, i5b = make_dish([('Cebolla', 1, 0, True), ('Tomate', 1, 0, True)])
+    n_before = lines_on(t5)
+    r, j = add(t5, m5b)
+    check('5b all recipe lines optional and short -> 422 without can_serve_without',
+          r.status_code == 422 and j.get('error') == 'OUT_OF_STOCK' and 'can_serve_without' not in j, str(j))
+    r, j = add(t5, m5b, serve_without=list(i5b.values()))
+    check('5b serve_without every recipe line -> 409, nothing added',
+          r.status_code == 409 and j.get('error') == 'SERVE_WITHOUT_STALE' and lines_on(t5) == n_before,
+          f'{r.status_code} {j}')
+    j = stock_check()
+    check('5b stock-check: blocked, and no "Hoy sin" for it',
+          m5b in j['blocked_items'] and m5b not in j.get('serve_without', {}),
+          str(j.get('serve_without', {}).get(m5b)))
+
+    # 5c (item 2) close-time cost fallback (a line without sale-cost rows)
+    # prices the recipe WITHOUT the omitted ingredients.
+    m5c, i5c = make_dish([('Pan', 1, 10, False), ('Cebolla', 1, 0, True)])
+    set_cost(i5c['Pan'], 1000)
+    set_cost(i5c['Cebolla'], 300)
+    t5c = open_ticket()
+    ln5c = make_line(t5c, m5c, 2, [{'inventory_item_id': i5c['Cebolla'], 'name': 'Cebolla'}])
+    ln5c.status = 'SENT'
+    db.session.flush()
+    _T.query.get(t5c).recalculate_totals()
+    db.session.commit()
+    ln5c_id = ln5c.id
+    r = close(t5c)
+    check('5c ticket closes', r.status_code == 200, f'{r.status_code} {(r.get_json() or {})}')
+    check('5c fallback cost skips the omitted onion: 2 x 1000',
+          snapshot(ln5c_id) == 2000, f'got {snapshot(ln5c_id)}')
+
+    # 5d (item 2) served-without line added over HTTP, then closed: snapshot =
+    # its sale-cost rows = recipe cost without the omitted ingredient.
+    m5d, i5d = make_dish([('Pan', 1, 10, False), ('Cebolla', 1, 0, True)])
+    set_cost(i5d['Pan'], 1000)
+    set_cost(i5d['Cebolla'], 300)
+    t5d = open_ticket()
+    r, j = add(t5d, m5d, serve_without=[i5d['Cebolla']])
+    ln5d = j.get('id')
+    r = close(t5d)
+    check('5d close -> 200', r.status_code == 200, f'{r.status_code} {(r.get_json() or {})}')
+    check('5d snapshot excludes onion and equals the sale-cost rows',
+          snapshot(ln5d) == 1000 == sic_sum(ln5d), f'snapshot {snapshot(ln5d)} sic {sic_sum(ln5d)}')
+
+    # 5e (item 2) HTTP chain: add 2 served without -> move 1 -> void one -> close.
+    mgr = _U.query.filter_by(role='MANAGER', is_active=True).first()
+    PIN = '7391'
+    mgr.set_pin(PIN)
+    db.session.commit()
+    m5e, i5e = make_dish([('Pan', 1, 10, False), ('Cebolla', 1, 0, True)])
+    set_cost(i5e['Pan'], 1000)
+    set_cost(i5e['Cebolla'], 300)
+    on5e = i5e['Cebolla']
+    src5, dst5 = open_ticket(), open_ticket()
+    r, j = add(src5, m5e, quantity=2, serve_without=[on5e])
+    ln5e = j.get('id')
+    check('5e add 2 served without -> 201', r.status_code == 201, f'{r.status_code} {j}')
+    r = client.post(f'/api/v1/tickets/{src5}/move-items', headers=H,
+                    json={'items': [{'id': ln5e, 'quantity': 1}], 'target_ticket_id': dst5})
+    db.session.expire_all()
+    moved = scalar("SELECT id FROM ticket_line_items WHERE ticket_id=:t", t=dst5)
+    check('5e partial move -> 200, new line keeps omitted_items',
+          r.status_code == 200 and on5e in (scalar("SELECT omitted_items::text FROM ticket_line_items WHERE id=:l",
+                                                  l=moved) or ''),
+          f'{r.status_code} {(r.get_json() or {})}')
+    r = client.delete(f'/api/v1/tickets/{src5}/items/{ln5e}', headers=H,
+                      json={'pin': PIN, 'reason': 'Error de captura', 'disposition': 'RETURNED'})
+    check('5e void the source line -> 200', r.status_code == 200, f'{r.status_code} {(r.get_json() or {})}')
+    r = close(dst5)
+    check('5e close the target -> 200', r.status_code == 200, f'{r.status_code} {(r.get_json() or {})}')
+    check('5e moved line snapshot excludes onion and equals its sale-cost rows',
+          snapshot(moved) == 1000 == sic_sum(moved), f'snapshot {snapshot(moved)} sic {sic_sum(moved)}')
+    check('5e omitted onion never got a movement, stock unchanged',
+          scalar("SELECT count(*) FROM inventory_movements WHERE inventory_item_id=:i", i=on5e) == 0
+          and stock(on5e) == 0)
+    check('5e bun: 2 sold, 1 returned by the void -> 9', stock(i5e['Pan']) == 9, str(stock(i5e['Pan'])))
+
+    # 5f (item 4) names in alphabetical order, case-insensitive, everywhere:
+    # offer, kitchen note and the menu's "Hoy sin".
+    m5f, i5f = make_dish([('Pan', 1, 10, False), ('Tomate', 1, 0, True), ('cebolla', 1, 0, True)])
+    cb, tm = inv_name(i5f['cebolla']), inv_name(i5f['Tomate'])
+    t5f = open_ticket()
+    r, j = add(t5f, m5f)
+    check('5f offer lists names case-insensitively sorted',
+          [c.get('name') for c in j.get('can_serve_without') or []] == [cb, tm], str(j.get('can_serve_without')))
+    r, j = add(t5f, m5f, serve_without=[i5f['Tomate'], i5f['cebolla']])
+    check('5f kitchen note in the same order whatever the request order',
+          j.get('notes') == f'sin {cb.lower()}, sin {tm.lower()}', repr(j.get('notes')))
+    hoy_sin = stock_check().get('serve_without', {}).get(m5f)
+    check('5f stock-check "Hoy sin" in the same order', hoy_sin == [cb, tm], str(hoy_sin))
+
+    # 5g (item 5) can_omit must be a JSON boolean.
+    before = scalar("SELECT can_omit FROM insumos_base WHERE menu_item_id=:m AND inventory_item_id=:i", m=MI, i=INV)
+    for bad in ('false', 'true', 1, 0, None):
+        r, j = post(can_omit=bad)
+        check(f'5g can_omit={bad!r} -> 422 VALIDATION', r.status_code == 422 and j.get('error') == 'VALIDATION',
+              f'{r.status_code} {j}')
+    db.session.expire_all()
+    check('5g refused saves left can_omit unchanged',
+          scalar("SELECT can_omit FROM insumos_base WHERE menu_item_id=:m AND inventory_item_id=:i",
+                 m=MI, i=INV) is before)
+
+    # 5h (item 6) recipe qty 2 x line quantity 2 = 4 needed, stock 3 -> asked
+    # with available 3; the resend leaves it out and stock stays 3.
+    m5h, i5h = make_dish([('Pan', 1, 10, False), ('Cebolla', 2, 3, True)])
+    on5h = i5h['Cebolla']
+    r, j = add(t5f, m5h, quantity=2)
+    csw = j.get('can_serve_without') or []
+    check('5h 2 x 2 with stock 3 -> 422 offered with available 3',
+          r.status_code == 422 and [c.get('inventory_item_id') for c in csw] == [on5h]
+          and csw[0].get('available') == 3, str(j))
+    r, j = add(t5f, m5h, quantity=2, serve_without=[on5h])
+    check('5h resend -> 201, onion stays 3, bun -2',
+          r.status_code == 201 and stock(on5h) == 3 and stock(i5h['Pan']) == 8
+          and [o.get('inventory_item_id') for o in j.get('omitted_items') or []] == [on5h], f'{r.status_code} {j}')
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
