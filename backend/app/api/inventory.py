@@ -40,7 +40,7 @@ from app.models.inventory import (
     InventoryItem, InventoryMovement, InsumoBase,
     UnitCatalog, SaleItemCost, OpenCigaretteBox,
 )
-from app.services import inventory_svc, audit_svc, cost_svc, item_usage_svc
+from app.services import inventory_svc, audit_svc, cost_svc, item_usage_svc, serve_without_svc
 
 inventory_bp = Blueprint('inventory', __name__)
 
@@ -981,7 +981,7 @@ def stock_check():
     """Real-time stock availability check for the POS floor view.
 
     Returns blocked_items, blocked_modifiers, low_stock_item_ids,
-    remaining_by_item, and low_stock_items.
+    remaining_by_item, serve_without and low_stock_items.
     Uses Numeric quantities throughout (Decimal-safe comparisons).
     """
     from app.models.menu import MenuItem, Modifier
@@ -990,13 +990,26 @@ def stock_check():
 
     inv_qty = {i.id: i.stock_quantity for i in InventoryItem.query.all()}
 
+    inv_names = {i.id: i.name for i in InventoryItem.query.all()}
     blocked_items = []
+    # Blocked dishes that can still be served without their short ingredients
+    # (every short one is can_omit): {menu_item_id: [ingredient name, ...]}.
+    serve_without = {}
     for mi in MenuItem.query.filter_by(is_active=True).all():
-        for ing in InsumoBase.query.filter_by(menu_item_id=mi.id).all():
-            avail = inv_qty.get(ing.inventory_item_id, Decimal(0))
-            if avail < ing.quantity:
-                blocked_items.append(mi.id)
-                break
+        rows = InsumoBase.query.filter_by(menu_item_id=mi.id).all()
+        short = [ing for ing in rows
+                 if inv_qty.get(ing.inventory_item_id, Decimal(0)) < ing.quantity]
+        if not short:
+            continue
+        blocked_items.append(mi.id)
+        # Same rule as serve_without_svc: optional only if EVERY recipe row of
+        # the ingredient in this dish is can_omit.
+        optional = serve_without_svc._optional_ids(
+            {iid: [r for r in rows if r.inventory_item_id == iid]
+             for iid in {r.inventory_item_id for r in rows}})
+        if all(ing.inventory_item_id in optional for ing in short):
+            serve_without[mi.id] = sorted(
+                inv_names.get(ing.inventory_item_id, '') for ing in short)
 
     blocked_modifiers = []
     for mod in Modifier.query.all():
@@ -1039,6 +1052,7 @@ def stock_check():
         'blocked_modifiers':  blocked_modifiers,
         'low_stock_item_ids': low_stock_item_ids,
         'remaining_by_item':  remaining_by_item,
+        'serve_without':      serve_without,
         'low_stock_items': [
             {
                 'id':        i.id,

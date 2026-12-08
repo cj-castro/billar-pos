@@ -361,5 +361,34 @@ with app.app_context():
           r.status_code == 201 and j.get('notes') == 'bien dorado' and j.get('omitted_items') == [],
           f'{r.status_code} {j}')
 
+    # ── 4. GET /inventory/stock-check lists dishes that can be served without ──
+    def stock_check():
+        return client.get('/api/v1/inventory/stock-check', headers=H).get_json()
+
+    def inv_name(iid):
+        return scalar("SELECT name FROM inventory_items WHERE id=:i", i=iid)
+
+    m4, i4 = make_dish([('Pan', 1, 10, False), ('Cebolla', 1, 0, True),
+                        ('Tomate', 1, 0, True), ('Salchicha', 1, 10, False)])
+    j = stock_check()
+    check('4a short optional lines -> blocked and offered, names sorted',
+          m4 in j['blocked_items'] and j.get('serve_without', {}).get(m4)
+          == sorted([inv_name(i4['Cebolla']), inv_name(i4['Tomate'])])
+          and j['remaining_by_item'].get(m4) == 0, str(j.get('serve_without', {}).get(m4)))
+
+    db.session.execute(text("UPDATE inventory_items SET stock_quantity=0 WHERE id=:i"), {'i': i4['Salchicha']})
+    db.session.commit()
+    j = stock_check()
+    check('4b a required line short too -> blocked, not offered',
+          m4 in j['blocked_items'] and m4 not in j.get('serve_without', {}))
+
+    db.session.execute(text("UPDATE inventory_items SET stock_quantity=10 WHERE id IN :ids"),
+                       {'ids': tuple(i4.values())})
+    db.session.commit()
+    j = stock_check()
+    check('4c all in stock -> in neither',
+          m4 not in j['blocked_items'] and m4 not in j.get('serve_without', {}))
+    check('4c serve_without key always present as an object', isinstance(j.get('serve_without'), dict))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
