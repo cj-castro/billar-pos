@@ -757,4 +757,10 @@ export default {
     todayWithout: 'Hoy sin: {{names}}',
     added: '{{name}} añadido sin {{names}}',
   },
+  menuFilter: {
+    all: 'Todas',
+    open: 'Abrir {{name}}',
+    close: 'Cerrar {{name}}',
+    noMatchIn: 'Nada coincide con "{{q}}" en {{name}}.',
+  },
 }

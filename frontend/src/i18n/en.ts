@@ -757,4 +757,10 @@ export default {
     todayWithout: 'Today without: {{names}}',
     added: '{{name}} added without {{names}}',
   },
+  menuFilter: {
+    all: 'All',
+    open: 'Open {{name}}',
+    close: 'Close {{name}}',
+    noMatchIn: 'Nothing matches "{{q}}" in {{name}}.',
+  },
 }
