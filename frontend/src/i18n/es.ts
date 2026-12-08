@@ -745,4 +745,16 @@ export default {
     failed: 'No se pudo eliminar',
     checkFailed: 'No se pudo revisar dónde se usa',
   },
+  serveWithout: {
+    canOmit: 'Se puede quitar',
+    canOmitHint: 'Si se acaba, se puede servir sin esto (preguntando al cliente)',
+    recipeHeaderHint: 'Se descuentan siempre, salvo los que se quiten porque se acabaron',
+    soldOut: 'Se acabó: {{names}}',
+    notEnough: 'No alcanza: {{names}}',
+    ask: 'Pregunta al cliente.',
+    confirm: 'Servir sin ellas',
+    cancel: 'Cancelar',
+    todayWithout: 'Hoy sin: {{names}}',
+    added: '{{name}} añadido sin {{names}}',
+  },
 }

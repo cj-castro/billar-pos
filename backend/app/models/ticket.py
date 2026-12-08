@@ -225,6 +225,8 @@ class TicketLineItem(db.Model):
     comped_at       = db.Column(db.DateTime(timezone=True))
     comp_list_cents = db.Column(db.Integer)
     comp_snapshot   = db.Column(db.JSON)
+    # Servir sin (066): [{'inventory_item_id', 'name'}] left out of this line.
+    omitted_items   = db.Column(db.JSON, nullable=True)
     notes = db.Column(db.Text)
     sort_order = db.Column(db.Integer, default=0)
     cost_snapshot_cents = db.Column(db.Integer, nullable=True)
@@ -276,6 +278,7 @@ class TicketLineItem(db.Model):
             'comped_at': self.comped_at.isoformat() if self.comped_at else None,
             'comp_list_cents': self.comp_list_cents,
             'notes': self.notes,
+            'omitted_items': self.omitted_items or [],
             'needs_reprint': bool(self.needs_reprint),
             'client_request_id': self.client_request_id,
             'modifiers': [m.to_dict() for m in self.modifiers]

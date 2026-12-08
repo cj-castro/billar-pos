@@ -260,6 +260,9 @@ class InsumoBase(db.Model):
                                    db.ForeignKey('unit_catalog.key', ondelete='RESTRICT'),
                                    nullable=False)
     notes              = db.Column(db.Text)
+    # Servir sin (066): the dish can be sold without this ingredient.
+    can_omit           = db.Column(db.Boolean, nullable=False, default=False,
+                                   server_default=db.text('false'))
     created_at         = db.Column(db.DateTime(timezone=True),
                                    default=lambda: datetime.now(timezone.utc))
 
@@ -281,6 +284,7 @@ class InsumoBase(db.Model):
             'quantity':            float(self.quantity),
             'deduction_unit_key':  self.deduction_unit_key,
             'notes':               self.notes,
+            'can_omit':            bool(self.can_omit),
         }
 
 

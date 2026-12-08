@@ -40,7 +40,7 @@ from app.models.inventory import (
     InventoryItem, InventoryMovement, InsumoBase,
     UnitCatalog, SaleItemCost, OpenCigaretteBox,
 )
-from app.services import inventory_svc, audit_svc, cost_svc, item_usage_svc
+from app.services import inventory_svc, audit_svc, cost_svc, item_usage_svc, serve_without_svc
 
 inventory_bp = Blueprint('inventory', __name__)
 
@@ -981,7 +981,7 @@ def stock_check():
     """Real-time stock availability check for the POS floor view.
 
     Returns blocked_items, blocked_modifiers, low_stock_item_ids,
-    remaining_by_item, and low_stock_items.
+    remaining_by_item, serve_without and low_stock_items.
     Uses Numeric quantities throughout (Decimal-safe comparisons).
     """
     from app.models.menu import MenuItem, Modifier
@@ -990,13 +990,35 @@ def stock_check():
 
     inv_qty = {i.id: i.stock_quantity for i in InventoryItem.query.all()}
 
+    inv_names = {i.id: i.name for i in InventoryItem.query.all()}
     blocked_items = []
+    # Blocked dishes that can still be served without their short ingredients
+    # (every short one is can_omit): {menu_item_id: [ingredient name, ...]}.
+    serve_without = {}
+    # Items an automatic conversion can supply (loose cigarettes, shots): never
+    # offered as "Hoy sin", whatever the parent's stock (same as offer()).
+    auto_children = set(inventory_svc._automatic_parents(inv_qty.keys()))
     for mi in MenuItem.query.filter_by(is_active=True).all():
-        for ing in InsumoBase.query.filter_by(menu_item_id=mi.id).all():
-            avail = inv_qty.get(ing.inventory_item_id, Decimal(0))
-            if avail < ing.quantity:
-                blocked_items.append(mi.id)
-                break
+        rows = InsumoBase.query.filter_by(menu_item_id=mi.id).all()
+        short = [ing for ing in rows
+                 if inv_qty.get(ing.inventory_item_id, Decimal(0)) < ing.quantity]
+        if not short:
+            continue
+        blocked_items.append(mi.id)
+        # Same rule as serve_without_svc: optional only if EVERY recipe row of
+        # the ingredient in this dish is can_omit.
+        by_item = {iid: [r for r in rows if r.inventory_item_id == iid]
+                   for iid in {r.inventory_item_id for r in rows}}
+        optional = serve_without_svc._optional_ids(by_item)
+        short_ids = {ing.inventory_item_id for ing in short}
+        # Not offered when every recipe line is short: nothing would be left
+        # to serve (serve_without_svc.offer refuses it too). Names in the same
+        # order as the add-time question and the kitchen note.
+        if (all(iid in optional for iid in short_ids)
+                and not (short_ids & auto_children)
+                and not serve_without_svc._leaves_nothing(by_item, short_ids)):
+            serve_without[mi.id] = serve_without_svc.sort_names(
+                inv_names.get(iid, '') for iid in short_ids)
 
     blocked_modifiers = []
     for mod in Modifier.query.all():
@@ -1039,6 +1061,7 @@ def stock_check():
         'blocked_modifiers':  blocked_modifiers,
         'low_stock_item_ids': low_stock_item_ids,
         'remaining_by_item':  remaining_by_item,
+        'serve_without':      serve_without,
         'low_stock_items': [
             {
                 'id':        i.id,
@@ -1329,7 +1352,7 @@ def get_insumos_base(menu_item_id):
 def add_insumo_base():
     """Add or update an Insumos Base link (recipe). MANAGER/ADMIN only.
 
-    Body: { menu_item_id, inventory_item_id, quantity, deduction_unit_key?, notes? }
+    Body: { menu_item_id, inventory_item_id, quantity, deduction_unit_key?, notes?, can_omit? }
 
     If a link for (menu_item_id, inventory_item_id) already exists, quantity is updated.
     The DB UNIQUE constraint prevents concurrent-insert duplicates; IntegrityError is
@@ -1346,6 +1369,7 @@ def add_insumo_base():
     inventory_item_id = (data.get('inventory_item_id') or '').strip()
     quantity        = data.get('quantity', 1)
     notes           = (data.get('notes') or '').strip() or None
+    can_omit        = data.get('can_omit')   # only changed on update when sent
 
     if not menu_item_id:
         return jsonify({'error': 'VALIDATION', 'message': 'menu_item_id required'}), 422
@@ -1353,6 +1377,10 @@ def add_insumo_base():
         return jsonify({'error': 'VALIDATION', 'message': 'inventory_item_id required'}), 422
     if float(quantity) <= 0:
         return jsonify({'error': 'VALIDATION', 'message': 'quantity must be > 0'}), 422
+    # A JSON boolean only: bool("false") is True, so a string would silently
+    # mark the line "se puede quitar". Absent keeps the current value.
+    if 'can_omit' in data and not isinstance(can_omit, bool):
+        return jsonify({'error': 'VALIDATION', 'message': 'can_omit must be true or false'}), 422
 
     # Resolve deduction_unit_key
     inv_item = InventoryItem.query.get(inventory_item_id)
@@ -1374,6 +1402,8 @@ def add_insumo_base():
         existing.quantity           = quantity
         existing.deduction_unit_key = deduction_unit_key
         existing.notes              = notes
+        if 'can_omit' in data:
+            existing.can_omit       = bool(can_omit)
         try:
             db.session.commit()
         except Exception:
@@ -1387,6 +1417,7 @@ def add_insumo_base():
         quantity           = quantity,
         deduction_unit_key = deduction_unit_key,
         notes              = notes,
+        can_omit           = bool(can_omit),
     )
     db.session.add(link)
     try:
@@ -1402,6 +1433,8 @@ def add_insumo_base():
             existing.quantity           = quantity
             existing.deduction_unit_key = deduction_unit_key
             existing.notes              = notes
+            if 'can_omit' in data:
+                existing.can_omit       = bool(can_omit)
             db.session.commit()
             return jsonify(existing.to_dict()), 200
         return jsonify({'error': 'CONFLICT',
