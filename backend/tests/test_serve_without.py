@@ -213,5 +213,153 @@ with app.app_context():
     need = _isvc._needed_for(m2a, [], 1, omit_ids=frozenset({onion}))
     check('2f recipe row for the omitted item is skipped', onion not in need, str(need))
 
+    # ── 3. POST /tickets/<id>/items offers and honours "servir sin" ──────────
+    STALE_MSG = 'Ya hay existencias de algo que ibas a quitar; vuelve a agregar el platillo.'
+
+    def add(tid, mi_id, idem=None, **extra):
+        body = {'menu_item_id': mi_id}
+        body.update(extra)
+        hdrs = dict(H)
+        if idem:
+            hdrs['Idempotency-Key'] = idem
+        r = client.post(f'/api/v1/tickets/{tid}/items', headers=hdrs, json=body)
+        db.session.expire_all()
+        return r, (r.get_json() or {})
+
+    def lines_on(tid):
+        return scalar("SELECT count(*) FROM ticket_line_items WHERE ticket_id=:t", t=tid)
+
+    def version_of(tid):
+        return scalar("SELECT version FROM tickets WHERE id=:t", t=tid)
+
+    def inv_name(iid):
+        return scalar("SELECT name FROM inventory_items WHERE id=:i", i=iid)
+
+    # Hot-dog-like dish: bun and sausage required, onion and tomato optional.
+    m3, i3 = make_dish([('Pan', 1, 10, False), ('Salchicha', 1, 10, False),
+                        ('Cebolla', 1, 0, True), ('Tomate', 1, 0, True)])
+    on3, to3 = i3['Cebolla'], i3['Tomate']
+    t3 = open_ticket()
+
+    # 3a only optional ingredients short -> 422 with can_serve_without
+    r, j = add(t3, m3, idem=f'sw3a{tag}')
+    csw = j.get('can_serve_without') or []
+    check('3a 422 OUT_OF_STOCK', r.status_code == 422 and j.get('error') == 'OUT_OF_STOCK', f'{r.status_code} {j}')
+    check('3a shortages as before',
+          sorted(s.get('inventory_item_id') for s in j.get('shortages', [])) == sorted([on3, to3])
+          and all({'name', 'available', 'needed'} <= set(s) for s in j.get('shortages', []))
+          and j.get('message', '').startswith('Sin inventario suficiente: '), str(j))
+    check('3a can_serve_without names exactly onion and tomato',
+          sorted(c.get('inventory_item_id') for c in csw) == sorted([on3, to3])
+          and {c.get('name') for c in csw} == {inv_name(on3), inv_name(to3)}, str(csw))
+    check('3a available == 0 for both', len(csw) == 2 and all(c.get('available') == 0 for c in csw), str(csw))
+    check('3a nothing added', lines_on(t3) == 0)
+
+    # 3b a required ingredient also short -> blocked, no can_serve_without
+    m3b, i3b = make_dish([('Pan', 1, 10, False), ('Salchicha', 1, 0, False),
+                          ('Cebolla', 1, 0, True), ('Tomate', 1, 0, True)])
+    r, j = add(t3, m3b)
+    check('3b required short -> 422 without can_serve_without',
+          r.status_code == 422 and j.get('error') == 'OUT_OF_STOCK' and 'can_serve_without' not in j, str(j))
+
+    # 3c resend with serve_without (same idempotency key) -> 201 without them
+    v_before = version_of(t3)
+    r, j = add(t3, m3, idem=f'sw3a{tag}', serve_without=[on3, to3], notes='bien dorado')
+    want_note = f'sin {inv_name(on3).lower()}, sin {inv_name(to3).lower()} · bien dorado'
+    check('3c 201', r.status_code == 201, f'{r.status_code} {j}')
+    check('3c note "sin a, sin b · waiter note"', j.get('notes') == want_note, repr(j.get('notes')))
+    check('3c omitted_items has both',
+          sorted(o.get('inventory_item_id') for o in (j.get('omitted_items') or [])) == sorted([on3, to3])
+          and {o.get('name') for o in j.get('omitted_items') or []} == {inv_name(on3), inv_name(to3)},
+          str(j.get('omitted_items')))
+    check('3c bun and sausage deducted', stock(i3['Pan']) == 9 and stock(i3['Salchicha']) == 9)
+    check('3c onion and tomato untouched', stock(on3) == 0 and stock(to3) == 0)
+    li3 = j.get('id')
+    check('3c no movement or sale cost for onion/tomato',
+          scalar("SELECT count(*) FROM inventory_movements WHERE reference_id=:r AND inventory_item_id IN (:a, :b)",
+                 r=li3, a=on3, b=to3) == 0
+          and scalar("SELECT count(*) FROM sale_item_costs WHERE ticket_line_item_id=:r AND inventory_item_id IN (:a, :b)",
+                     r=li3, a=on3, b=to3) == 0)
+    check('3c ticket version bumped', version_of(t3) == v_before + 1)
+    aud = scalar("SELECT after_state::text FROM audit_log WHERE entity_id=:r AND action='ITEM_ADD'", r=li3) or ''
+    check('3c audit ITEM_ADD carries omitted_items', on3 in aud and to3 in aud, aud[:200])
+
+    # 3d a required ingredient in serve_without -> 409, nothing added, version unchanged
+    n_before, v_before = lines_on(t3), version_of(t3)
+    r, j = add(t3, m3, serve_without=[i3['Pan']])
+    check('3d required ingredient -> 409 SERVE_WITHOUT_STALE',
+          r.status_code == 409 and j.get('error') == 'SERVE_WITHOUT_STALE' and j.get('message') == STALE_MSG,
+          f'{r.status_code} {j}')
+    check('3d no new line, version unchanged', lines_on(t3) == n_before and version_of(t3) == v_before)
+    check('3d bun not deducted', stock(i3['Pan']) == 9)
+
+    # 3e onion restocked meanwhile -> 409, nothing added
+    db.session.execute(text("UPDATE inventory_items SET stock_quantity=100 WHERE id=:i"), {'i': on3})
+    db.session.commit()
+    r, j = add(t3, m3, serve_without=[on3, to3])
+    check('3e ingredient no longer short -> 409', r.status_code == 409 and j.get('error') == 'SERVE_WITHOUT_STALE',
+          f'{r.status_code} {j}')
+    check('3e nothing added or deducted', lines_on(t3) == n_before and version_of(t3) == v_before
+          and stock(on3) == 100 and stock(i3['Pan']) == 9)
+
+    # 3f quantity 2 with onion for 1 -> asked (available > 0), resend leaves it out of both
+    m3f, i3f = make_dish([('Pan', 1, 10, False), ('Cebolla', 1, 1, True)])
+    on3f = i3f['Cebolla']
+    r, j = add(t3, m3f, quantity=2)
+    csw = j.get('can_serve_without') or []
+    check('3f 422 asks with onion available > 0',
+          r.status_code == 422 and [c.get('inventory_item_id') for c in csw] == [on3f]
+          and csw[0].get('available') == 1, str(j))
+    r, j = add(t3, m3f, quantity=2, serve_without=[on3f])
+    check('3f resend -> 201, onion untouched, bun -2',
+          r.status_code == 201 and stock(on3f) == 1 and stock(i3f['Pan']) == 8
+          and j.get('notes') == f'sin {inv_name(on3f).lower()}', f'{r.status_code} {j}')
+
+    # 3g a chosen modifier uses the short onion -> blocked, and serve_without refused
+    m3g, i3g = make_dish([('Pan', 1, 10, False), ('Cebolla', 1, 0, True)])
+    on3g = i3g['Cebolla']
+    g3 = ModifierGroup(name=f'ZZ g3 {tag}')
+    db.session.add(g3)
+    db.session.flush()
+    mod3 = Modifier(modifier_group_id=g3.id, name='ZZ con cebolla asada', price_cents=0)
+    db.session.add(mod3)
+    db.session.flush()
+    db.session.add(ModifierInventoryRule(modifier_id=mod3.id, inventory_item_id=on3g, quantity=1))
+    db.session.execute(text("INSERT INTO menu_item_modifier_groups (menu_item_id, modifier_group_id) VALUES (:m, :g)"),
+                       {'m': m3g, 'g': g3.id})
+    db.session.commit()
+    r, j = add(t3, m3g, modifiers=[{'modifier_id': mod3.id}])
+    check('3g modifier uses the short onion -> 422 without can_serve_without',
+          r.status_code == 422 and j.get('error') == 'OUT_OF_STOCK' and 'can_serve_without' not in j, str(j))
+    r, j = add(t3, m3g, modifiers=[{'modifier_id': mod3.id}], serve_without=[on3g])
+    check('3g serve_without an ingredient a chosen modifier uses -> 409',
+          r.status_code == 409 and j.get('error') == 'SERVE_WITHOUT_STALE', f'{r.status_code} {j}')
+    r, j = add(t3, m3g)
+    check('3g without the modifier it is offered',
+          r.status_code == 422 and [c.get('inventory_item_id') for c in j.get('can_serve_without') or []] == [on3g],
+          str(j))
+
+    # 3h a dish with no optional lines -> body keys exactly as today
+    m3h, i3h = make_dish([('Pan', 1, 0, False), ('Salchicha', 1, 10, False)])
+    r, j = add(t3, m3h)
+    check('3h no optional lines -> keys error/message/shortages only',
+          r.status_code == 422 and set(j) == {'error', 'message', 'shortages'}, str(j))
+
+    # 3i malformed serve_without -> 422 VALIDATION, nothing added
+    n_before = lines_on(t3)
+    for bad in ('x', [1], {'a': 1}, [None]):
+        r, j = add(t3, m3, serve_without=bad)
+        check(f'3i serve_without={bad!r} -> 422 VALIDATION',
+              r.status_code == 422 and j.get('error') == 'VALIDATION', f'{r.status_code} {j}')
+    check('3i nothing added', lines_on(t3) == n_before)
+
+    # 3j empty serve_without behaves like a plain add (onion is in stock again: 100)
+    db.session.execute(text("UPDATE inventory_items SET stock_quantity=100 WHERE id=:i"), {'i': to3})
+    db.session.commit()
+    r, j = add(t3, m3, serve_without=[], notes='bien dorado')
+    check('3j empty serve_without -> plain add, note untouched, no omitted_items',
+          r.status_code == 201 and j.get('notes') == 'bien dorado' and j.get('omitted_items') == [],
+          f'{r.status_code} {j}')
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -21,7 +21,7 @@ from app.models.menu import MenuItem
 from app.models.inventory import InventoryItem, SaleItemCost
 from app.models.promotion import Promotion, TicketPromoDecision
 from app.models.waiting_list import WaitingListEntry
-from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, receipt_layout_svc, settings_svc, table_svc, ticket_lookup_svc, venue_svc
+from app.services import audit_svc, billing, inventory_svc, loyalty_client, loyalty_svc, promotion_svc, receipt_layout_svc, serve_without_svc, settings_svc, table_svc, ticket_lookup_svc, venue_svc
 from app.config import Config
 from app.services.venue_svc import bar_tz
 
@@ -515,6 +515,29 @@ def add_item(ticket_id):
         return jsonify({'error': 'INVALID_QUANTITY',
                         'message': 'La cantidad debe estar entre 1 y 99.'}), 422
 
+    # Servir sin: ingredient ids the customer agreed to go without, sent back
+    # after a 422 OUT_OF_STOCK that carried can_serve_without.
+    serve_without = data.get('serve_without')
+    if serve_without is None:
+        serve_without = []
+    if not isinstance(serve_without, list) or not all(
+            isinstance(x, str) and x for x in serve_without):
+        return jsonify({'error': 'VALIDATION',
+                        'message': 'serve_without must be a list of inventory item ids'}), 422
+    omitted = None
+    if serve_without:
+        # Re-check the rule under row locks: only can_omit recipe lines that
+        # are STILL short may be left out. Anything else means the question
+        # the waiter asked is out of date; nothing of this request persists.
+        omitted = serve_without_svc.validate(
+            menu_item.id, data.get('modifiers', []), quantity, serve_without)
+        if omitted is None:
+            db.session.rollback()
+            return jsonify({
+                'error': 'SERVE_WITHOUT_STALE',
+                'message': 'Ya hay existencias de algo que ibas a quitar; vuelve a agregar el platillo.',
+            }), 409
+
     # performed_by is what enables auto-conversion: when the loose item is short
     # but a full pack or bottle is on the shelf, fn_ensure_available opens one
     # and writes the CONVERSION_OUT/IN pair against this user. Without it the
@@ -527,17 +550,26 @@ def add_item(ticket_id):
     shortages = inventory_svc.check_stock_for_item(
         menu_item, data.get('modifiers', []), quantity,
         performed_by=user_id, reference_id=line_item_id,
+        omit_ids=frozenset(o['inventory_item_id'] for o in omitted or []),
     )
     if shortages:
         # Undo any partial conversion the check made for the items it COULD
         # cover; nothing of this request may persist.
         db.session.rollback()
         items_str = ', '.join(f"{s['name']} (disponible: {s['available']}, necesario: {s['needed']})" for s in shortages)
-        return jsonify({
+        body = {
             'error': 'OUT_OF_STOCK',
             'message': f'Sin inventario suficiente: {items_str}',
             'shortages': shortages
-        }), 422
+        }
+        # Every short ingredient is optional for this dish: staff ask the
+        # customer and may resend with serve_without. Otherwise the answer is
+        # exactly as before (the waiter app reads it as "Agotado").
+        can_serve_without = serve_without_svc.offer(
+            menu_item.id, data.get('modifiers', []), shortages)
+        if can_serve_without:
+            body['can_serve_without'] = can_serve_without
+        return jsonify(body), 422
 
     line_item = TicketLineItem(
         id=line_item_id,
@@ -547,7 +579,9 @@ def add_item(ticket_id):
         quantity=quantity,
         unit_price_cents=menu_item.price_cents,
         routing_dest=menu_item.category.routing,
-        notes=data.get('notes'),
+        notes=(serve_without_svc.note([o['name'] for o in omitted], data.get('notes'))
+               if omitted else data.get('notes')),
+        omitted_items=omitted or None,
         status='SENT',
         sent_at=datetime.now(timezone.utc),
         client_request_id=idem_key or None,
