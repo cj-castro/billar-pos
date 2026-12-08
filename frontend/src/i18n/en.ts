@@ -749,5 +749,12 @@ export default {
     canOmit: 'Can be left out',
     canOmitHint: 'If it runs out, the dish can be served without it (ask the customer)',
     recipeHeaderHint: 'Always deducted, except lines that were left out because they ran out',
+    soldOut: 'Sold out: {{names}}',
+    notEnough: 'Not enough: {{names}}',
+    ask: 'Ask the customer.',
+    confirm: 'Serve without them',
+    cancel: 'Cancel',
+    todayWithout: 'Today without: {{names}}',
+    added: '{{name}} added without {{names}}',
   },
 }
