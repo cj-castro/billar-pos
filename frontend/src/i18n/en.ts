@@ -745,4 +745,9 @@ export default {
     failed: 'Could not delete',
     checkFailed: 'Could not check where it is used',
   },
+  serveWithout: {
+    canOmit: 'Can be left out',
+    canOmitHint: 'If it runs out, the dish can be served without it (ask the customer)',
+    recipeHeaderHint: 'Always deducted, except lines that were left out because they ran out',
+  },
 }

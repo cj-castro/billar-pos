@@ -5,6 +5,7 @@ import NavBar from '../../components/NavBar'
 import ManagerBackButton from '../../components/ManagerBackButton'
 import client from '../../api/client'
 import toast from 'react-hot-toast'
+import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '../../stores/authStore'
 
 function cents(n: number) { return `$${(n / 100).toFixed(2)}` }
@@ -13,6 +14,7 @@ const BLANK_ITEM = { name: '', price_cents: 0, category_id: '', requires_flavor:
 const BLANK_CAT = { name: '', routing: 'BAR', sort_order: 0 }
 
 export default function MenuManagementPage() {
+  const { t } = useTranslation()
   const qc = useQueryClient()
   const user = useAuthStore(s => s.user)
   const isAdmin = user?.role === 'ADMIN'
@@ -218,6 +220,18 @@ export default function MenuManagementPage() {
       setAddIngr({ inventory_item_id: '', quantity: '1' })
       toast.success('Insumo vinculado')
     } catch (err: any) { toast.error(err.response?.data?.message || 'Error') }
+  }
+
+  const handleToggleCanOmit = async (ing: any, canOmit: boolean) => {
+    try {
+      const res = await client.post('/inventory/insumos-base', {
+        menu_item_id: recipeItem.id,
+        inventory_item_id: ing.inventory_item_id,
+        quantity: parseFloat(ing.quantity),
+        can_omit: canOmit,
+      })
+      setRecipeIngredients(prev => prev.map(i => i.id === ing.id ? res.data : i))
+    } catch (err: any) { toast.error(err.response?.data?.message || err.response?.data?.error || 'Error') }
   }
 
   const handleDeleteIngredient = async (ingId: string) => {
@@ -450,7 +464,8 @@ export default function MenuManagementPage() {
             <div className="p-5 overflow-y-auto">
 
               {/* ── Insumos base ──────────────────────────── */}
-              <p className="text-xs text-slate-400 font-semibold uppercase mb-2">Insumos base (siempre se descuentan)</p>
+              <p className="text-xs text-slate-400 font-semibold uppercase mb-2">Insumos base</p>
+              <p className="text-xs text-slate-500 mb-2">{t('serveWithout.recipeHeaderHint')}</p>
               {recipeIngredients.length === 0 ? (
                 <p className="text-slate-500 text-sm mb-4 pl-1">Sin insumos vinculados — agrega abajo.</p>
               ) : (
@@ -460,7 +475,8 @@ export default function MenuManagementPage() {
                       ? String(Math.round(parseFloat(ing.quantity)))
                       : parseFloat(ing.quantity).toFixed(2)
                     return (
-                      <div key={ing.id} className="flex items-center justify-between bg-slate-700 rounded-lg px-3 py-2">
+                      <div key={ing.id} className="bg-slate-700 rounded-lg px-3 py-2">
+                      <div className="flex items-center justify-between">
                         <span className="text-sm font-medium">{ing.inventory_item_name}</span>
                         <div className="flex items-center gap-3">
                           <span className="text-sm text-emerald-300 font-mono">
@@ -477,6 +493,17 @@ export default function MenuManagementPage() {
                           </span>
                           <button onClick={() => handleDeleteIngredient(ing.id)} className="text-red-400 hover:text-red-300 text-sm">✕</button>
                         </div>
+                      </div>
+                      <label className="flex items-center gap-3 min-h-[44px] cursor-pointer text-sm text-slate-300" title={t('serveWithout.canOmitHint')}>
+                        <input
+                          type="checkbox"
+                          className="w-5 h-5"
+                          checked={!!ing.can_omit}
+                          aria-label={`${t('serveWithout.canOmit')}: ${ing.inventory_item_name}`}
+                          onChange={e => handleToggleCanOmit(ing, e.target.checked)}
+                        />
+                        <span>{t('serveWithout.canOmit')}</span>
+                      </label>
                       </div>
                     )
                   })}
