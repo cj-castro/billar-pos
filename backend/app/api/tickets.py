@@ -190,13 +190,11 @@ def _close_linked_waiting_entry(ticket_id: str, user_id: str, terminal_status: s
     wl.status = terminal_status
     if terminal_status == 'ASSIGNED' and not wl.assigned_at:
         wl.assigned_at = datetime.now(timezone.utc)
-    # Renumber 1..N for whatever's still active
-    actives = (WaitingListEntry.query
-               .filter(WaitingListEntry.status.in_(('WAITING', 'SEATED')))
-               .order_by(WaitingListEntry.created_at)
-               .all())
-    for i, e in enumerate(actives, start=1):
-        e.position = i
+    # Renumber 1..N keeping the CURRENT order (the manager's ↑/↓), the same
+    # rule as the list's own buttons. Renumbering by created_at here reset a
+    # manager's order every time a queued group's tab ended (found 2026-12-08).
+    from app.api.waiting_list import _reorder_positions
+    _reorder_positions()
     audit_svc.log(user_id, 'WAITLIST_CLEAR_ON_TICKET_END', 'waiting_list', wl.id,
                   before=before,
                   after={'status': terminal_status, 'closed_ticket_id': ticket_id})
@@ -1095,7 +1093,11 @@ def transfer_ticket(ticket_id):
                         WaitingListEntry.floor_ticket_id == ticket.id,
                         WaitingListEntry.assigned_ticket_id == ticket.id,
                     ),
-                    WaitingListEntry.status.in_(('WAITING', 'SEATED', 'ASSIGNED')),
+                    # Only groups still in the list follow their tab. A group
+                    # that already got its pool table stays out when its tab
+                    # moves to a regular table (CJ, 2026-12-08); staff can put
+                    # it back at the end with "unirse a la lista de espera".
+                    WaitingListEntry.status.in_(('WAITING', 'SEATED')),
                 )
                 .first())
     if wl_entry:
@@ -1116,6 +1118,9 @@ def transfer_ticket(ticket_id):
             wl_entry.status = 'SEATED'
             wl_entry.floor_resource_id = target_resource_id
             wl_entry.floor_ticket_id = ticket.id
+        # Leaving the list (moved to pool) must not leave a gap in the numbers.
+        from app.api.waiting_list import _reorder_positions
+        _reorder_positions()
         audit_svc.log(user_id, 'WAITLIST_SYNC_ON_TRANSFER', 'waiting_list', wl_entry.id,
                       before=before_wl,
                       after={

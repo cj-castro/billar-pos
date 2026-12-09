@@ -71,7 +71,11 @@ with app.app_context():
     for code, kind in (('P1', 'POOL_TABLE'), ('P2', 'POOL_TABLE'), ('P3', 'POOL_TABLE'), ('P4', 'POOL_TABLE'),
                        ('F1', 'REGULAR_TABLE'), ('F2', 'REGULAR_TABLE'), ('F3', 'REGULAR_TABLE'),
                        ('F4', 'REGULAR_TABLE'), ('F5', 'REGULAR_TABLE'), ('F6', 'REGULAR_TABLE'),
-                       ('F7', 'REGULAR_TABLE'), ('F8', 'REGULAR_TABLE'), ('F9', 'REGULAR_TABLE')):
+                       ('F7', 'REGULAR_TABLE'), ('F8', 'REGULAR_TABLE'), ('F9', 'REGULAR_TABLE'),
+                       ('F10', 'REGULAR_TABLE'), ('F11', 'REGULAR_TABLE'), ('F12', 'REGULAR_TABLE'),
+                       ('F13', 'REGULAR_TABLE'), ('F14', 'REGULAR_TABLE'), ('F15', 'REGULAR_TABLE'),
+                       ('F16', 'REGULAR_TABLE'), ('F17', 'REGULAR_TABLE'), ('F18', 'REGULAR_TABLE'),
+                       ('P5', 'POOL_TABLE'), ('P6', 'POOL_TABLE')):
         r = Resource(code=f'W{code}{tag}', name=f'Prueba lista {code}', type=kind, status='AVAILABLE')
         db.session.add(r)
         db.session.flush()
@@ -284,6 +288,79 @@ with app.app_context():
     check('16. picking a group that already left the list is refused; no second tab, table stays free',
           s == 409 and isinstance(d, dict) and d.get('error') == 'WAITLIST_ENTRY_NOT_ACTIVE'
           and len(open_tabs('Olga')) == tabs_before and rstatus('F9') == 'AVAILABLE', (s, d, rstatus('F9')))
+
+    # ── Ticket side: the manager's order survives a tab ending or moving ──
+    def order(subset):
+        return [x for x in names() if x in subset]
+
+    def tab_of(name):
+        return open_tabs(name)[0][0]
+
+    def up(eid, times):
+        for _ in range(times):
+            patch(f"/api/v1/waiting-list/{eid}/move", {'direction': 'up'}, MGR)
+
+    def pay(ticket_id):
+        s, d = post(f'/api/v1/tickets/{ticket_id}/close', {'payment_type': 'CASH'}, MGR)
+        if s != 200:
+            total = client.get(f'/api/v1/tickets/{ticket_id}', headers=MGR).get_json().get('total_cents', 0)
+            s, d = post(f'/api/v1/tickets/{ticket_id}/close', {'payment_type': 'CASH', 'tendered_cents': total}, MGR)
+        return s, d
+
+    grp = {}
+    for k, table in (('Qa', 'F10'), ('Qb', 'F11'), ('Qc', 'F12'), ('Qd', 'F13')):
+        s, e = add(k)
+        post(f"/api/v1/waiting-list/{e['id']}/assign", {'resource_id': res[table]})
+        grp[k] = e['id']
+    up(grp['Qd'], 3); up(grp['Qc'], 2); up(grp['Qb'], 1)
+    Q = {'Qa', 'Qb', 'Qc', 'Qd', 'Qe'}
+    check('17. manager order set to Qd, Qc, Qb, Qa (reverse of arrival)', order(Q) == ['Qd', 'Qc', 'Qb', 'Qa'], order(Q))
+    s, d = post(f"/api/v1/tickets/{tab_of('Qa')}/cancel", {}, MGR)
+    check("17b. Qa's empty tab cancelled: the rest keep the manager's order, numbered 1..N",
+          s == 200 and order(Q) == ['Qd', 'Qc', 'Qb'] and contiguous()[0], (s, d, order(Q), contiguous()[1]))
+    s, d = pay(tab_of('Qb'))
+    check("17c. Qb's tab paid: the rest keep the manager's order, numbered 1..N",
+          s == 200 and order(Q) == ['Qd', 'Qc'] and contiguous()[0], (s, d, order(Q)))
+    s, e = add('Qe')
+    post(f"/api/v1/waiting-list/{e['id']}/assign", {'resource_id': res['F10']})
+    up(e['id'], 2)
+    s, d = post(f"/api/v1/tickets/{tab_of('Qd')}/force-close", {'reason': 'prueba lista'}, MGR)
+    check("17d. Qd's tab force-closed: the rest keep the manager's order (Qe before Qc)",
+          s == 200 and order(Q) == ['Qe', 'Qc'] and contiguous()[0], (s, d, order(Q)))
+
+    # 18. ticket-screen "Transferir" for seated groups
+    s, g1 = add('Ra'); post(f"/api/v1/waiting-list/{g1['id']}/assign", {'resource_id': res['F14']})
+    s, g2 = add('Rb'); post(f"/api/v1/waiting-list/{g2['id']}/assign", {'resource_id': res['F15']})
+    s, g3 = add('Rc')
+    R = {'Ra', 'Rb', 'Rc'}
+    s, d = post(f"/api/v1/tickets/{tab_of('Ra')}/transfer", {'target_resource_id': res['P5']})
+    check('18. ticket screen moves a seated group to pool: it leaves the list, no gap',
+          s == 200 and order(R) == ['Rb', 'Rc'] and contiguous()[0], (s, order(R), contiguous()[1]))
+    rank_before = names().index('Rb')
+    s, d = post(f"/api/v1/tickets/{tab_of('Rb')}/transfer", {'target_resource_id': res['F16']})
+    check('18b. ticket screen moves a seated group to another regular table: same place, new table',
+          s == 200 and names().index('Rb') == rank_before and entry(g2['id']) == f"SEATED|{res['F16']}", (s, entry(g2['id'])))
+
+    # 19. a group that already got its pool table stays out when its tab moves to a regular table
+    rb_tab = tab_of('Rb')
+    post(f'/api/v1/tickets/{rb_tab}/transfer', {'target_resource_id': res['P6']})
+    s, d = post(f'/api/v1/tickets/{rb_tab}/transfer', {'target_resource_id': res['F17']})
+    check('19. after playing, moving the tab to a regular table does NOT put the group back in the list',
+          s == 200 and 'Rb' not in names() and entry(g2['id']).startswith('ASSIGNED') and contiguous()[0], (s, entry(g2['id'])))
+    s, back = post('/api/v1/waiting-list', {'party_name': n('Rb'), 'party_size': 2, 'floor_ticket_id': rb_tab})
+    check('19b. a waiter can put the group back: it joins at the END of the line, seated',
+          s == 201 and back['status'] == 'SEATED' and names()[-1] == 'Rb' and contiguous()[0], (s, back.get('status'), names()[-3:]))
+    s, d = pay(rb_tab)
+    check('19c. paying that tab takes the NEW entry off the list; the old one stays as it was',
+          s == 200 and 'Rb' not in names() and entry(back['id']).startswith('ASSIGNED') and entry(g2['id']).startswith('ASSIGNED'),
+          (s, entry(back['id']), entry(g2['id'])))
+
+    # 20. a tab whose group is not in the list: closing it leaves the list alone
+    snap = [(e['id'], e['position']) for e in client.get('/api/v1/waiting-list', headers=WTR).get_json()]
+    s, d = post('/api/v1/tickets', {'resource_id': res['F18'], 'customer_name': n('Solo')})
+    s, d = pay(d['id'])
+    check('20. paying a tab that is not on the list leaves the list unchanged',
+          s == 200 and [(e['id'], e['position']) for e in client.get('/api/v1/waiting-list', headers=WTR).get_json()] == snap, s)
 
     h = client.get('/api/v1/waiting-list/history', headers=WTR).get_json()
     check('14b. positions stay 1..N with no gaps after all of the above', contiguous()[0], contiguous()[1])
