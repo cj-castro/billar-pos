@@ -644,6 +644,8 @@ export default {
     removeProduct: 'Remove {{name}}',
     noCategory: 'No category',
     missingProduct: 'product no longer exists',
+    loadingProducts: 'Loading products…',
+    loadProductsError: 'Could not load the products.',
     badPct: 'The percentage must be between 1 and 100.',
     badAmount: 'Enter a valid amount in pesos, for example 30 or 30.50.',
     badMinutes: 'Minutes must be between 1 and 600.',

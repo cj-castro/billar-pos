@@ -60,11 +60,13 @@ function LinkForm({ reward, onClose }: { reward: Reward; onClose: () => void }) 
   const [itemIds, setItemIds] = useState<string[]>(l?.item_ids || [])
   const [categoryId, setCategoryId] = useState(l?.category_id || '')
 
-  const { data: items = [] } = useQuery<any[]>({
+  const { data: itemsData, isError: itemsFailed } = useQuery<any[]>({
     queryKey: ['all-items'],
     queryFn: () => client.get('/menu/items', { params: { include_inactive: true } }).then(r => r.data),
     enabled: kind === 'PRODUCT',
   })
+  const items = itemsData ?? []
+  const itemsLoaded = itemsData !== undefined   // a kept list still names saved products after a failed refetch
   const { data: categories = [] } = useQuery<any[]>({
     queryKey: ['categories'],
     queryFn: () => client.get('/menu/categories').then(r => r.data),
@@ -170,7 +172,8 @@ function LinkForm({ reward, onClose }: { reward: Reward; onClose: () => void }) 
             {radio('category', target, setTarget, t('loyalty.targetCategory'))}
           </div>
           {target === 'items' ? (
-            <ProductPicker items={items} categories={categories} itemIds={itemIds} setItemIds={setItemIds} inputClass={input} />
+            <ProductPicker items={items} status={itemsLoaded ? 'ready' : itemsFailed ? 'error' : 'loading'}
+              categories={categories} itemIds={itemIds} setItemIds={setItemIds} inputClass={input} />
           ) : (
             <select value={categoryId} onChange={e => setCategoryId(e.target.value)} className={`${input} w-full`}>
               <option value="">—</option>
@@ -194,8 +197,10 @@ function LinkForm({ reward, onClose }: { reward: Reward; onClose: () => void }) 
 }
 
 /** "Productos" picker: chosen tags, search (case/accent blind), list grouped by category with checkboxes. */
-function ProductPicker({ items, categories, itemIds, setItemIds, inputClass }: {
+function ProductPicker({ items, status, categories, itemIds, setItemIds, inputClass }: {
   items: PickerProduct[]
+  /** Until the menu list has loaded, saved products cannot be named: never call them missing then. */
+  status: 'loading' | 'error' | 'ready'
   categories: { id: string; name: string }[]
   itemIds: string[]
   setItemIds: (ids: string[]) => void
@@ -203,7 +208,8 @@ function ProductPicker({ items, categories, itemIds, setItemIds, inputClass }: {
 }) {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
-  const groups = groupProducts(categories, items, query)
+  const ready = status === 'ready'
+  const groups = ready ? groupProducts(categories, items, query) : []
   const tags = chosenTags(itemIds, items)
   const picked = new Set(itemIds)
   return (
@@ -213,11 +219,12 @@ function ProductPicker({ items, categories, itemIds, setItemIds, inputClass }: {
           <div className="text-xs text-slate-400">{t('loyalty.chosen', { count: tags.length })}</div>
           <div data-testid="chosen-tags" className="flex flex-wrap gap-1.5">
             {tags.map(tag => {
-              const label = tag.name ?? t('loyalty.missingProduct')
+              const missing = ready && tag.name == null
+              const label = tag.name ?? (missing ? t('loyalty.missingProduct') : '…')
               return (
                 <button key={tag.id} type="button" onClick={() => setItemIds(toggleId(itemIds, tag.id))}
                   aria-label={t('loyalty.removeProduct', { name: label })}
-                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs bg-sky-900/60 border border-sky-700 hover:bg-red-900/60 hover:border-red-700 ${tag.name == null ? 'italic text-amber-200' : ''} ${!tag.is_active ? 'opacity-60' : ''}`}>
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs bg-sky-900/60 border border-sky-700 hover:bg-red-900/60 hover:border-red-700 ${missing ? 'italic text-amber-200' : ''} ${!tag.is_active ? 'opacity-60' : ''}`}>
                   <span className="break-all text-left">{label}</span>
                   <span aria-hidden="true">✕</span>
                 </button>
@@ -229,7 +236,9 @@ function ProductPicker({ items, categories, itemIds, setItemIds, inputClass }: {
       <input type="search" value={query} onChange={e => setQuery(e.target.value)}
         placeholder={t('loyalty.searchProducts')} className={`${inputClass} w-full`} />
       <div data-testid="product-list" className="max-h-72 overflow-y-auto rounded-lg border border-slate-600 bg-slate-900 p-2 space-y-2">
-        {groups.length === 0 && query.trim() !== '' && (
+        {status === 'loading' && <div className="text-sm text-slate-400 px-1 py-2">{t('loyalty.loadingProducts')}</div>}
+        {status === 'error' && <div className="text-sm text-red-300 px-1 py-2">{t('loyalty.loadProductsError')}</div>}
+        {ready && groups.length === 0 && query.trim() !== '' && (
           <div className="text-sm text-slate-400 px-1 py-2">{t('loyalty.noProductMatch', { q: query.trim() })}</div>
         )}
         {groups.map(g => (

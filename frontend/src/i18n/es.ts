@@ -644,6 +644,8 @@ export default {
     removeProduct: 'Quitar {{name}}',
     noCategory: 'Sin categoría',
     missingProduct: 'producto ya no existe',
+    loadingProducts: 'Cargando productos…',
+    loadProductsError: 'No se pudieron cargar los productos.',
     badPct: 'El porcentaje debe estar entre 1 y 100.',
     badAmount: 'Escribe un monto válido en pesos, por ejemplo 30 o 30.50.',
     badMinutes: 'Los minutos deben estar entre 1 y 600.',
