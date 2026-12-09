@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import { Link } from 'react-router-dom'
 import client from '../api/client'
 import { formatMXN } from '../utils/money'
+import { chosenTags, groupProducts, toggleId, type PickerProduct } from './rewardProductPicker'
 
 interface LoyaltySettingsData { enabled: boolean; base_url: string; api_key_set: boolean }
 interface RewardLink {
@@ -169,11 +170,7 @@ function LinkForm({ reward, onClose }: { reward: Reward; onClose: () => void }) 
             {radio('category', target, setTarget, t('loyalty.targetCategory'))}
           </div>
           {target === 'items' ? (
-            <select multiple value={itemIds} size={8}
-              onChange={e => setItemIds(Array.from(e.target.selectedOptions).map(o => o.value))}
-              className={`${input} w-full`}>
-              {items.map((it: any) => <option key={it.id} value={it.id}>{it.name}</option>)}
-            </select>
+            <ProductPicker items={items} categories={categories} itemIds={itemIds} setItemIds={setItemIds} inputClass={input} />
           ) : (
             <select value={categoryId} onChange={e => setCategoryId(e.target.value)} className={`${input} w-full`}>
               <option value="">—</option>
@@ -191,6 +188,62 @@ function LinkForm({ reward, onClose }: { reward: Reward; onClose: () => void }) 
         <button onClick={onClose} className="bg-slate-700 hover:bg-slate-600 rounded-lg px-4 py-2 text-sm">
           {t('loyalty.cancel')}
         </button>
+      </div>
+    </div>
+  )
+}
+
+/** "Productos" picker: chosen tags, search (case/accent blind), list grouped by category with checkboxes. */
+function ProductPicker({ items, categories, itemIds, setItemIds, inputClass }: {
+  items: PickerProduct[]
+  categories: { id: string; name: string }[]
+  itemIds: string[]
+  setItemIds: (ids: string[]) => void
+  inputClass: string
+}) {
+  const { t } = useTranslation()
+  const [query, setQuery] = useState('')
+  const groups = groupProducts(categories, items, query)
+  const tags = chosenTags(itemIds, items)
+  const picked = new Set(itemIds)
+  return (
+    <div className="space-y-2">
+      {tags.length > 0 && (
+        <div className="space-y-1">
+          <div className="text-xs text-slate-400">{t('loyalty.chosen', { count: tags.length })}</div>
+          <div data-testid="chosen-tags" className="flex flex-wrap gap-1.5">
+            {tags.map(tag => {
+              const label = tag.name ?? t('loyalty.missingProduct')
+              return (
+                <button key={tag.id} type="button" onClick={() => setItemIds(toggleId(itemIds, tag.id))}
+                  aria-label={t('loyalty.removeProduct', { name: label })}
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs bg-sky-900/60 border border-sky-700 hover:bg-red-900/60 hover:border-red-700 ${tag.name == null ? 'italic text-amber-200' : ''} ${!tag.is_active ? 'opacity-60' : ''}`}>
+                  <span className="break-all text-left">{label}</span>
+                  <span aria-hidden="true">✕</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+        placeholder={t('loyalty.searchProducts')} className={`${inputClass} w-full`} />
+      <div data-testid="product-list" className="max-h-72 overflow-y-auto rounded-lg border border-slate-600 bg-slate-900 p-2 space-y-2">
+        {groups.length === 0 && query.trim() !== '' && (
+          <div className="text-sm text-slate-400 px-1 py-2">{t('loyalty.noProductMatch', { q: query.trim() })}</div>
+        )}
+        {groups.map(g => (
+          <div key={g.id ?? '__none__'}>
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-400 px-1 pb-1">{g.name ?? t('loyalty.noCategory')}</div>
+            {g.items.map(it => (
+              <label key={it.id} className={`flex items-center gap-2 rounded px-1 py-1.5 text-sm hover:bg-slate-800 cursor-pointer ${!it.is_active ? 'opacity-50' : ''}`}>
+                <input type="checkbox" checked={picked.has(it.id)} onChange={() => setItemIds(toggleId(itemIds, it.id))} />
+                <span className="min-w-0 break-words">{it.name}</span>
+                {!it.is_active && <span className="text-xs text-slate-400">({t('loyalty.inactive')})</span>}
+              </label>
+            ))}
+          </div>
+        ))}
       </div>
     </div>
   )
