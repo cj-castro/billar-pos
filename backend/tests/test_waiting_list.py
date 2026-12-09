@@ -25,7 +25,7 @@ from flask_jwt_extended import create_access_token  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
 from app import create_app  # noqa: E402
-from app.extensions import db  # noqa: E402
+from app.extensions import db, socketio  # noqa: E402
 from app.models.menu import MenuItem  # noqa: E402
 from app.models.resource import PoolTableConfig, Resource  # noqa: E402
 from app.models.user import User  # noqa: E402
@@ -71,7 +71,7 @@ with app.app_context():
     for code, kind in (('P1', 'POOL_TABLE'), ('P2', 'POOL_TABLE'), ('P3', 'POOL_TABLE'), ('P4', 'POOL_TABLE'),
                        ('F1', 'REGULAR_TABLE'), ('F2', 'REGULAR_TABLE'), ('F3', 'REGULAR_TABLE'),
                        ('F4', 'REGULAR_TABLE'), ('F5', 'REGULAR_TABLE'), ('F6', 'REGULAR_TABLE'),
-                       ('F7', 'REGULAR_TABLE')):
+                       ('F7', 'REGULAR_TABLE'), ('F8', 'REGULAR_TABLE'), ('F9', 'REGULAR_TABLE')):
         r = Resource(code=f'W{code}{tag}', name=f'Prueba lista {code}', type=kind, status='AVAILABLE')
         db.session.add(r)
         db.session.flush()
@@ -265,6 +265,25 @@ with app.app_context():
     s, d = post('/api/v1/tickets', {'resource_id': res['F7'], 'customer_name': n('Lalo'), 'waiting_list_entry_id': l1['id']})
     check('13b. floor map takes a group from the middle of the line: the rest renumbered 1..N',
           s == 201 and 'Lalo' not in names() and 'Memo' in names() and contiguous()[0], (s, contiguous()[1]))
+
+    # 15. the floor map tells the other screens the list changed, with the event the web app listens to
+    screen = socketio.test_client(app, flask_test_client=client)
+    screen.emit('join', {'room': 'floor'})
+    screen.get_received()
+    s, o = add('Olga')
+    screen.get_received()
+    s, d = post('/api/v1/tickets', {'resource_id': res['F8'], 'customer_name': n('Olga'), 'waiting_list_entry_id': o['id']})
+    events = [m['name'] for m in screen.get_received()]
+    check('15. floor map takes a waiting group: other screens get "waiting:update"',
+          s == 201 and 'waiting:update' in events, (s, events))
+    screen.disconnect()
+
+    # 16. a stale pick: the group was already seated elsewhere (e.g. from another tablet) -> refused, no extra tab
+    tabs_before = len(open_tabs('Olga'))
+    s, d = post('/api/v1/tickets', {'resource_id': res['F9'], 'customer_name': n('Olga'), 'waiting_list_entry_id': o['id']})
+    check('16. picking a group that already left the list is refused; no second tab, table stays free',
+          s == 409 and isinstance(d, dict) and d.get('error') == 'WAITLIST_ENTRY_NOT_ACTIVE'
+          and len(open_tabs('Olga')) == tabs_before and rstatus('F9') == 'AVAILABLE', (s, d, rstatus('F9')))
 
     h = client.get('/api/v1/waiting-list/history', headers=WTR).get_json()
     check('14b. positions stay 1..N with no gaps after all of the above', contiguous()[0], contiguous()[1])

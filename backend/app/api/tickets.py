@@ -267,15 +267,22 @@ def open_ticket():
     # another table: MOVE that tab here, exactly like the list's "A Pool" /
     # "Asignar". Opening a new ticket instead left the group with two tabs and
     # the old table stuck IN_USE with its products unpaid (found 2026-12-08).
+    # waiting_list imports this module at load time; import here to avoid a cycle.
+    from app.api.waiting_list import _emit_waiting_update, _relocate_ticket, _reorder_positions
     wl_entry_id = data.get('waiting_list_entry_id')
+    wl_entry = None
     if wl_entry_id:
-        seated = (WaitingListEntry.query.with_for_update()
-                  .filter_by(id=wl_entry_id, status='SEATED').first())
+        wl_entry = WaitingListEntry.query.with_for_update().get(wl_entry_id)
+        # A picker that is a few seconds old can offer a group another tablet
+        # already seated: opening a tab for it would give the group two tabs.
+        if wl_entry is None or wl_entry.status not in ('WAITING', 'SEATED'):
+            return jsonify({'error': 'WAITLIST_ENTRY_NOT_ACTIVE',
+                            'message': 'Ese grupo ya no está en la lista de espera (ya lo sentaron). '
+                                       'Revisa la lista y vuelve a intentar.'}), 409
+        seated = wl_entry if wl_entry.status == 'SEATED' else None
         tab = (Ticket.query.with_for_update().get(seated.floor_ticket_id)
                if seated is not None and seated.floor_ticket_id else None)
         if tab is not None and tab.status == 'OPEN':
-            # waiting_list imports this module at load time; import here to avoid a cycle.
-            from app.api.waiting_list import _emit_waiting_update, _relocate_ticket, _reorder_positions
             try:
                 _relocate_ticket(seated, tab, resource, user_id)
                 _reorder_positions()
@@ -317,27 +324,23 @@ def open_ticket():
         db.session.add(timer)
         audit_svc.log(user_id, 'TIMER_START', 'pool_timer', ticket.id)
 
-    # If ticket is linked to a waiting list entry, mark it assigned (always removes from list)
-    wl_entry_id = data.get('waiting_list_entry_id')
-    if wl_entry_id:
-        wl_entry = WaitingListEntry.query.filter(
-            WaitingListEntry.id == wl_entry_id,
-            WaitingListEntry.status.in_(['WAITING', 'SEATED'])
-        ).first()
-        if wl_entry:
-            wl_entry.status = 'ASSIGNED'
-            wl_entry.assigned_at = datetime.now(timezone.utc)
-            wl_entry.assigned_resource_id = resource_id
-            wl_entry.assigned_ticket_id = ticket.id
-            # Close the gap it leaves, like every other way out of the list.
-            from app.api.waiting_list import _reorder_positions
-            _reorder_positions()
-            audit_svc.log(user_id, 'WAITLIST_ASSIGN', 'waiting_list', wl_entry.id,
-                          after={'resource_id': resource_id, 'ticket_id': ticket.id})
-            socketio.emit('waiting_list:update', {}, room='floor')
+    # If ticket is linked to a waiting list entry (locked and checked above), it
+    # leaves the list. A SEATED one lands here only when its old tab is closed.
+    if wl_entry is not None:
+        wl_entry.status = 'ASSIGNED'
+        wl_entry.assigned_at = datetime.now(timezone.utc)
+        wl_entry.assigned_resource_id = resource_id
+        wl_entry.assigned_ticket_id = ticket.id
+        # Close the gap it leaves, like every other way out of the list.
+        _reorder_positions()
+        audit_svc.log(user_id, 'WAITLIST_ASSIGN', 'waiting_list', wl_entry.id,
+                      after={'resource_id': resource_id, 'ticket_id': ticket.id})
 
     audit_svc.log(user_id, 'TICKET_OPEN', 'ticket', ticket.id, after={'resource_id': resource_id})
     db.session.commit()
+    if wl_entry is not None:
+        # 'waiting:update' is what the web floor map listens to (mobile accepts both).
+        _emit_waiting_update()
     _emit_floor_update()
     return jsonify(ticket.to_dict()), 201
 
