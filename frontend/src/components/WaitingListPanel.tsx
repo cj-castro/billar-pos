@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import client from '../api/client'
 import toast from 'react-hot-toast'
+import { useTranslation } from 'react-i18next'
 import type { ResourceState } from '../stores/floorStore'
 
 interface WaitingEntry {
@@ -43,6 +44,7 @@ function WaitTimer({ createdAt }: { createdAt: string }) {
 }
 
 export default function WaitingListPanel({ allResources, isManager }: Props) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [isOpen, setIsOpen] = useState(true)
@@ -80,12 +82,12 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
   const availablePool    = allResources.filter(r => r.status === 'AVAILABLE' && r.is_active && r.type === 'POOL_TABLE')
 
   const handleAdd = async () => {
-    if (!newEntry.party_name.trim()) return toast.error('Nombre requerido')
+    if (!newEntry.party_name.trim()) return toast.error(t('waitingList.nameRequired'))
     setAdding(true)
     try {
       const res = await client.post('/waiting-list', newEntry)
       const created = res.data
-      toast.success(`${newEntry.party_name} agregado`)
+      toast.success(t('waitingList.added', { name: newEntry.party_name }))
       setShowAdd(false)
       setNewEntry({ party_name: '', party_size: 1, notes: '' })
       refetch()
@@ -100,32 +102,32 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
         setAssigningId(created.id)
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error || 'Error')
+      toast.error(err.response?.data?.error || t('waitingList.error'))
     } finally { setAdding(false) }
   }
 
   const handleUpdateStatus = async (id: string, status: 'CANCELLED' | 'NO_SHOW') => {
     const entry = waiting.find(e => e.id === id)
-    if (!confirm(`Marcar "${entry?.party_name}" como ${status}?`)) return
+    if (!confirm(t(status === 'NO_SHOW' ? 'waitingList.confirmNoShow' : 'waitingList.confirmCancel', { name: entry?.party_name ?? '' }))) return
     try {
       await client.patch(`/waiting-list/${id}/status`, { status })
-      toast.success('Actualizado')
+      toast.success(t('waitingList.updated'))
       refetch()
       qc.invalidateQueries({ queryKey: ['resources'] })
     } catch (err: any) {
-      toast.error(err.response?.data?.message || err.response?.data?.error || 'Error')
+      toast.error(err.response?.data?.message || err.response?.data?.error || t('waitingList.error'))
     }
   }
 
   const handleDequeue = async (id: string) => {
     const entry = waiting.find(e => e.id === id)
-    if (!confirm(`Sacar a "${entry?.party_name}" de la cola?\nEl ticket en ${entry?.floor_resource_code ?? 'su mesa'} permanece abierto.`)) return
+    if (!confirm(t('waitingList.confirmDequeue', { name: entry?.party_name ?? '', table: entry?.floor_resource_code ?? t('waitingList.yourTable') }))) return
     try {
       await client.post(`/waiting-list/${id}/dequeue`)
-      toast.success('Sacado de la cola')
+      toast.success(t('waitingList.dequeued'))
       refetch()
     } catch (err: any) {
-      toast.error(err.response?.data?.message || err.response?.data?.error || 'Error')
+      toast.error(err.response?.data?.message || err.response?.data?.error || t('waitingList.error'))
     }
   }
 
@@ -133,14 +135,14 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
     try {
       const res = await client.post(`/waiting-list/${entryId}/assign`, { resource_id: resourceId })
       const ticket = res.data.ticket
-      toast.success('Asignado!')
+      toast.success(t('waitingList.assigned'))
       setAssigningId(null)
       refetch()
       qc.invalidateQueries({ queryKey: ['resources'] })
       navigate(`/ticket/${ticket.id}`)
       return true
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Error al asignar')
+      toast.error(err.response?.data?.message || t('waitingList.assignError'))
       return false
     }
   }
@@ -173,13 +175,13 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
         await client.delete(`/resources/${created}`).catch(() => {})
         qc.invalidateQueries({ queryKey: ['resources'] })
       }
-      toast.error(err.response?.data?.message || err.response?.data?.error || 'Error')
+      toast.error(err.response?.data?.message || err.response?.data?.error || t('waitingList.error'))
     }
   }
 
   const handleMove = async (id: string, direction: 'up' | 'down') => {
     try { await client.patch(`/waiting-list/${id}/move`, { direction }); refetch() }
-    catch { toast.error('Error') }
+    catch { toast.error(t('waitingList.error')) }
   }
 
   const handleTransferToPool = async (entryId: string, poolResourceId: string) => {
@@ -188,12 +190,12 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
         pool_resource_id: poolResourceId,
       })
       const ticket = res.data.ticket
-      toast.success('Transferido a mesa de pool! 🎱')
+      toast.success(t('waitingList.transferred'))
       setTransferingId(null)
       refetch()
       qc.invalidateQueries({ queryKey: ['resources'] })
       navigate(`/ticket/${ticket.id}`)
-    } catch (err: any) { toast.error(err.response?.data?.message || 'Error al transferir') }
+    } catch (err: any) { toast.error(err.response?.data?.message || t('waitingList.transferError')) }
   }
 
   const count = waiting.length
@@ -202,13 +204,13 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
     <div className="mb-6">
       <div className="flex items-center justify-between cursor-pointer mb-2" onClick={() => setIsOpen(o => !o)}>
         <div className="flex items-center gap-2 flex-wrap">
-          <h2 className="text-lg font-bold text-slate-300 uppercase tracking-wide">⏳ Waiting List</h2>
-          {count > 0 && <span className="bg-yellow-500 text-black text-xs font-bold px-2 py-0.5 rounded-full animate-pulse">{count} waiting</span>}
-          {anyAvailable && count > 0 && <span className="bg-green-700 text-green-200 text-xs font-semibold px-2 py-0.5 rounded-full">{floorResources.length} mesas libres</span>}
+          <h2 className="text-lg font-bold text-slate-300 uppercase tracking-wide">⏳ {t('waitingList.title')}</h2>
+          {count > 0 && <span className="bg-yellow-500 text-black text-xs font-bold px-2 py-0.5 rounded-full animate-pulse">{t('waitingList.waitingCount', { count })}</span>}
+          {anyAvailable && count > 0 && <span className="bg-green-700 text-green-200 text-xs font-semibold px-2 py-0.5 rounded-full">{t('waitingList.freeTables', { count: floorResources.length })}</span>}
         </div>
         <div className="flex items-center gap-2">
           <button onClick={e => { e.stopPropagation(); setShowAdd(true) }}
-            className="bg-yellow-600 hover:bg-yellow-500 text-black font-bold px-3 py-1.5 rounded-lg text-sm">+ Add</button>
+            className="bg-yellow-600 hover:bg-yellow-500 text-black font-bold px-3 py-1.5 rounded-lg text-sm">{t('waitingList.add')}</button>
           <span className="text-slate-400 text-lg">{isOpen ? '▲' : '▼'}</span>
         </div>
       </div>
@@ -216,7 +218,7 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
       {isOpen && (
         <div className="bg-slate-900 rounded-xl border border-slate-700 overflow-hidden">
           {count === 0 ? (
-            <div className="p-6 text-center text-slate-500"><div className="text-3xl mb-2">🎱</div><p>Nadie esperando</p></div>
+            <div className="p-6 text-center text-slate-500"><div className="text-3xl mb-2">🎱</div><p>{t('waitingList.empty')}</p></div>
           ) : (
             <div className="divide-y divide-slate-700">
               {waiting.map(entry => (
@@ -235,9 +237,9 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                       {entry.status === 'SEATED' && entry.floor_resource_code && (
                         <div className="flex items-center gap-1.5 mt-1">
                           <span className="bg-sky-800 text-sky-200 text-xs font-semibold px-2 py-0.5 rounded-full">
-                            🪑 En {entry.floor_resource_code}
+                            🪑 {t('waitingList.seatedAt', { code: entry.floor_resource_code })}
                           </span>
-                          <span className="text-sky-500 text-xs">esperando mesa de pool</span>
+                          <span className="text-sky-500 text-xs">{t('waitingList.waitingForPool')}</span>
                         </div>
                       )}
                       {entry.notes && <p className="text-slate-400 text-xs mt-0.5 truncate">{entry.notes}</p>}
@@ -247,32 +249,34 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                       {entry.status === 'SEATED' ? (
                         <button onClick={() => setTransferingId(entry.id)}
                           className="bg-green-700 hover:bg-green-600 px-3 py-1.5 rounded-lg text-xs font-bold">
-                          🎱 A Pool
+                          🎱 {t('waitingList.toPool')}
                         </button>
                       ) : (
                         <button onClick={() => setAssigningId(entry.id)}
-                          className="bg-green-600 hover:bg-green-500 px-3 py-1.5 rounded-lg text-xs font-bold">🪑 Asignar</button>
+                          className="bg-green-600 hover:bg-green-500 px-3 py-1.5 rounded-lg text-xs font-bold">🪑 {t('waitingList.assign')}</button>
                       )}
                       <div className="flex gap-1">
                         {isManager && (
                           <>
                             <button onClick={() => handleMove(entry.id, 'up')} disabled={entry.position === 1}
+                              title={t('waitingList.moveUp')} aria-label={t('waitingList.moveUp')}
                               className="bg-slate-700 hover:bg-slate-600 disabled:opacity-30 px-2 py-1 rounded text-xs">↑</button>
                             <button onClick={() => handleMove(entry.id, 'down')} disabled={entry.position === count}
+                              title={t('waitingList.moveDown')} aria-label={t('waitingList.moveDown')}
                               className="bg-slate-700 hover:bg-slate-600 disabled:opacity-30 px-2 py-1 rounded text-xs">↓</button>
                           </>
                         )}
                         {entry.status === 'SEATED' ? (
                           <button onClick={() => handleDequeue(entry.id)}
-                            title="Sacar de la cola — mantiene el ticket abierto"
+                            title={t('waitingList.dequeueTitle')} aria-label={t('waitingList.dequeueTitle')}
                             className="bg-slate-700 hover:bg-sky-800 px-2 py-1 rounded text-xs text-sky-300">🚪</button>
                         ) : (
                           <>
                             <button onClick={() => handleUpdateStatus(entry.id, 'NO_SHOW')}
-                              title="No-show"
+                              title={t('waitingList.noShowTitle')} aria-label={t('waitingList.noShowTitle')}
                               className="bg-slate-700 hover:bg-yellow-800 px-2 py-1 rounded text-xs text-yellow-400">👻</button>
                             <button onClick={() => handleUpdateStatus(entry.id, 'CANCELLED')}
-                              title="Cancelar"
+                              title={t('waitingList.cancelTitle')} aria-label={t('waitingList.cancelTitle')}
                               className="bg-slate-700 hover:bg-red-900 px-2 py-1 rounded text-xs text-red-400">✕</button>
                           </>
                         )}
@@ -290,17 +294,17 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
       {showAdd && (
         <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4">
           <div className="bg-slate-800 rounded-t-2xl sm:rounded-2xl w-full max-w-sm border border-slate-600 shadow-xl max-h-[92dvh] flex flex-col">
-            <div className="p-5 border-b border-slate-700 shrink-0"><h2 className="text-lg font-bold">Agregar a Lista de Espera</h2></div>
+            <div className="p-5 border-b border-slate-700 shrink-0"><h2 className="text-lg font-bold">{t('waitingList.addTitle')}</h2></div>
             <div className="p-5 space-y-4 overflow-y-auto flex-1 overscroll-contain">
               <div>
-                <label className="text-xs text-slate-400 block mb-1">Nombre *</label>
+                <label className="text-xs text-slate-400 block mb-1">{t('waitingList.nameLabel')}</label>
                 <input value={newEntry.party_name} onChange={e => setNewEntry({...newEntry, party_name: e.target.value})}
                   onKeyDown={e => e.key === 'Enter' && handleAdd()}
                   className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-lg"
-                  placeholder="e.g. López, Mesa 4..." autoFocus />
+                  placeholder={t('waitingList.namePlaceholder')} autoFocus />
               </div>
               <div>
-                <label className="text-xs text-slate-400 block mb-1">Personas</label>
+                <label className="text-xs text-slate-400 block mb-1">{t('waitingList.people')}</label>
                 <div className="flex gap-2">
                   {[1,2,3,4,5,6].map(n => (
                     <button key={n} onClick={() => setNewEntry({...newEntry, party_size: n})}
@@ -309,18 +313,18 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                 </div>
               </div>
               <div>
-                <label className="text-xs text-slate-400 block mb-1">Notas (opcional)</label>
+                <label className="text-xs text-slate-400 block mb-1">{t('waitingList.notesLabel')}</label>
                 <input value={newEntry.notes} onChange={e => setNewEntry({...newEntry, notes: e.target.value})}
                   className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2"
-                  placeholder="cumpleaños, regulares..." />
+                  placeholder={t('waitingList.notesPlaceholder')} />
               </div>
             </div>
             <div className="flex gap-3 p-5 border-t border-slate-700">
               <button onClick={() => { setShowAdd(false); setNewEntry({party_name:'',party_size:1,notes:''}) }}
-                className="flex-1 py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700">Cancelar</button>
+                className="flex-1 py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700">{t('waitingList.cancel')}</button>
               <button onClick={handleAdd} disabled={!newEntry.party_name.trim() || adding}
                 className="flex-1 py-2.5 bg-yellow-600 hover:bg-yellow-500 text-black font-bold rounded-xl disabled:opacity-50">
-                {adding ? 'Agregando…' : 'Agregar'}</button>
+                {adding ? t('waitingList.adding') : t('waitingList.addButton')}</button>
             </div>
           </div>
         </div>
@@ -333,16 +337,16 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
           <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4">
             <div className="bg-slate-800 rounded-t-2xl sm:rounded-2xl w-full max-w-sm border border-slate-600 shadow-xl max-h-[92dvh] flex flex-col">
               <div className="p-4 border-b border-slate-700 shrink-0">
-                <h2 className="text-lg font-bold">Asignar Mesa</h2>
+                <h2 className="text-lg font-bold">{t('waitingList.assignTitle')}</h2>
                 <p className="text-slate-300 text-sm mt-0.5">
                   <span className="font-bold text-yellow-400">{entry?.party_name}</span>
-                  {entry?.party_size ? ` · ${entry.party_size} personas` : ''}
+                  {entry?.party_size ? ` · ${t('waitingList.peopleCount', { count: entry.party_size })}` : ''}
                 </p>
               </div>
               <div className="p-4 space-y-4 overflow-y-auto flex-1 overscroll-contain">
                 {availableRegular.length > 0 && (
                   <div>
-                    <p className="text-xs text-slate-400 uppercase font-semibold mb-2">🪑 Mesas disponibles</p>
+                    <p className="text-xs text-slate-400 uppercase font-semibold mb-2">🪑 {t('waitingList.freeRegular')}</p>
                     <div className="grid grid-cols-3 gap-2">
                       {availableRegular.map(r => (
                         <button key={r.id} onClick={() => handleAssign(assigningId, r.id)}
@@ -356,7 +360,7 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                 )}
                 {availableBar.length > 0 && (
                   <div>
-                    <p className="text-xs text-slate-400 uppercase font-semibold mb-2">🍺 Barra disponible</p>
+                    <p className="text-xs text-slate-400 uppercase font-semibold mb-2">🍺 {t('waitingList.freeBar')}</p>
                     <div className="grid grid-cols-3 gap-2">
                       {availableBar.map(r => (
                         <button key={r.id} onClick={() => handleAssign(assigningId, r.id)}
@@ -371,12 +375,12 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                 {!anyAvailable && (
                   <div className="py-6 text-center">
                     <div className="text-3xl mb-2">😔</div>
-                    <p className="text-slate-400 font-semibold">No hay mesas disponibles</p>
-                    <p className="text-slate-500 text-xs mt-1">Crea una mesa flotante para asignar</p>
+                    <p className="text-slate-400 font-semibold">{t('waitingList.noFreeTables')}</p>
+                    <p className="text-slate-500 text-xs mt-1">{t('waitingList.createFloatingHint')}</p>
                   </div>
                 )}
                 <div className="border-t border-slate-700 pt-3">
-                  <p className="text-xs text-slate-400 mb-2">¿No encuentras la mesa en el mapa?</p>
+                  <p className="text-xs text-slate-400 mb-2">{t('waitingList.notOnMap')}</p>
                   <button onClick={() => {
                     const e = waiting.find(w => w.id === assigningId)
                     setFloatingEntryId(assigningId)
@@ -385,12 +389,12 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                     setShowFloating(true)
                   }}
                     className="w-full py-2.5 bg-amber-700 hover:bg-amber-600 rounded-xl font-semibold text-sm">
-                    ➕ Crear mesa flotante</button>
+                    ➕ {t('waitingList.createFloating')}</button>
                 </div>
               </div>
               <div className="p-4 border-t border-slate-700 flex gap-3">
                 <button onClick={() => setAssigningId(null)}
-                  className="flex-1 py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700">Omitir por ahora</button>
+                  className="flex-1 py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700">{t('waitingList.skipForNow')}</button>
               </div>
             </div>
           </div>
@@ -402,35 +406,35 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
         <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4">
           <div className="bg-slate-800 rounded-t-2xl sm:rounded-2xl w-full max-w-sm border border-slate-600 shadow-xl">
             <div className="p-5 border-b border-slate-700">
-              <h2 className="text-lg font-bold">🪑 Mesa Temporal</h2>
+              <h2 className="text-lg font-bold">🪑 {t('waitingList.tempTitle')}</h2>
               <p className="text-slate-400 text-sm mt-1">
                 {floorResources.length === 0
-                  ? 'Todas las mesas están ocupadas.'
-                  : '¿Prefieres crear una mesa temporal?'}
+                  ? t('waitingList.allTaken')
+                  : t('waitingList.preferTemp')}
               </p>
             </div>
             <div className="p-5">
               <div className="bg-slate-700/50 rounded-xl p-4 text-center border border-slate-600">
                 <div className="text-3xl mb-2">🪑</div>
-                <p className="text-white font-bold text-lg">{floatingName || 'Cliente'}</p>
-                <p className="text-slate-400 text-xs mt-1">Se creará una mesa temporal y se abrirá la cuenta.</p>
-                <p className="text-slate-500 text-xs mt-0.5">Se elimina automáticamente al transferir o cerrar.</p>
+                <p className="text-white font-bold text-lg">{floatingName || t('waitingList.customer')}</p>
+                <p className="text-slate-400 text-xs mt-1">{t('waitingList.tempWillOpen')}</p>
+                <p className="text-slate-500 text-xs mt-0.5">{t('waitingList.tempAutoRemoved')}</p>
               </div>
               {floorResources.length > 0 && (
                 <button
                   onClick={() => { setShowFloating(false); setFloatingName(''); setAssigningId(floatingEntryId); setFloatingEntryId(null) }}
                   className="w-full mt-3 py-2 text-sky-400 hover:text-sky-300 text-sm underline">
-                  ← Ver mesas disponibles ({floorResources.length})
+                  {t('waitingList.seeFree', { count: floorResources.length })}
                 </button>
               )}
             </div>
             <div className="flex gap-3 p-5 border-t border-slate-700">
               <button onClick={() => { setShowFloating(false); setFloatingName(''); setFloatingEntryId(null) }}
                 className="flex-1 py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700 text-sm">
-                Omitir</button>
+                {t('waitingList.skip')}</button>
               <button onClick={handleCreateFloating}
                 className="flex-1 py-2.5 bg-amber-600 hover:bg-amber-500 text-black font-bold rounded-xl">
-                Crear Mesa ✓</button>
+                {t('waitingList.createTable')}</button>
             </div>
           </div>
         </div>
@@ -442,26 +446,26 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
           <div className="fixed inset-0 bg-black/75 flex items-end sm:items-center justify-center z-[60] p-0 sm:p-4">
             <div className="bg-slate-800 rounded-t-2xl sm:rounded-2xl w-full max-w-sm border border-slate-600 shadow-xl max-h-[92dvh] flex flex-col">
               <div className="p-4 border-b border-slate-700 shrink-0">
-                <h2 className="text-lg font-bold">🎱 Transferir a Mesa de Pool</h2>
+                <h2 className="text-lg font-bold">🎱 {t('waitingList.toPoolTitle')}</h2>
                 <p className="text-slate-300 text-sm mt-0.5">
                   <span className="font-bold text-yellow-400">{entry?.party_name}</span>
                   {entry?.floor_resource_code && (
-                    <span className="text-slate-400"> · desde {entry.floor_resource_code}</span>
+                    <span className="text-slate-400"> · {t('waitingList.fromTable', { code: entry.floor_resource_code })}</span>
                   )}
                 </p>
-                <p className="text-slate-500 text-xs mt-1">Se libera la mesa actual y se abre el timer de pool.</p>
+                <p className="text-slate-500 text-xs mt-1">{t('waitingList.toPoolHint')}</p>
               </div>
               <div className="p-4 overflow-y-auto flex-1 overscroll-contain">
                 {availablePool.length > 0 ? (
                   <div>
-                    <p className="text-xs text-slate-400 uppercase font-semibold mb-3">Mesas de pool disponibles</p>
+                    <p className="text-xs text-slate-400 uppercase font-semibold mb-3">{t('waitingList.freePool')}</p>
                     <div className="grid grid-cols-2 gap-3">
                       {availablePool.map(r => (
                         <button key={r.id} onClick={() => handleTransferToPool(transferingId, r.id)}
                           className="bg-green-800 hover:bg-green-700 border border-green-600 rounded-xl p-4 text-center active:scale-95 transition-transform">
                           <div className="text-3xl mb-1">🎱</div>
                           <div className="font-bold text-lg">{r.code}</div>
-                          <div className="text-green-300 text-xs mt-0.5">Disponible</div>
+                          <div className="text-green-300 text-xs mt-0.5">{t('waitingList.available')}</div>
                         </button>
                       ))}
                     </div>
@@ -469,14 +473,14 @@ export default function WaitingListPanel({ allResources, isManager }: Props) {
                 ) : (
                   <div className="py-8 text-center">
                     <div className="text-4xl mb-3">😔</div>
-                    <p className="text-slate-400 font-semibold">No hay mesas de pool disponibles</p>
-                    <p className="text-slate-500 text-xs mt-1">Espera a que se libere una.</p>
+                    <p className="text-slate-400 font-semibold">{t('waitingList.noFreePool')}</p>
+                    <p className="text-slate-500 text-xs mt-1">{t('waitingList.waitForOne')}</p>
                   </div>
                 )}
               </div>
               <div className="p-4 border-t border-slate-700">
                 <button onClick={() => setTransferingId(null)}
-                  className="w-full py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700">Cancelar</button>
+                  className="w-full py-2.5 border border-slate-600 rounded-xl text-slate-300 hover:bg-slate-700">{t('waitingList.cancel')}</button>
               </div>
             </div>
           </div>
