@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Start a fake frequenteasy INSIDE the POS backend container, for local trials.
 # Development only: it keeps everything in memory and is never used at the bar.
+# The image leaves out backend/app/dev/ (see backend/.dockerignore), so this
+# script first copies that folder from the repo into the running container.
 #
 #   scripts/dev/fake-frequenteasy.sh            # start on 127.0.0.1:8099
 #   scripts/dev/fake-frequenteasy.sh stop       # stop it
@@ -36,6 +38,7 @@ for p in os.listdir('/proc'):
   exit 0
 fi
 
+"${dc[@]}" cp backend/app/dev "$SERVICE":/app/app/
 "${dc[@]}" exec -d "$SERVICE" python -m app.dev.fake_frequenteasy --port "$PORT" --api-key "$KEY"
 
 # exec -d hides the output, so print the fixed demo data here.
