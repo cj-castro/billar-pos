@@ -114,7 +114,7 @@ No real frequenteasy is needed. The fake keeps everything in memory. It is **for
 The fake runs inside the POS backend container, so the POS reaches it at `127.0.0.1`. The POS address rule stays as it is.
 
 1. Start the POS with `docker compose up` as usual.
-2. In a terminal, run `scripts/dev/fake-frequenteasy.sh`. It runs `docker compose exec -d backend python -m app.dev.fake_frequenteasy ...` and prints the address, the key and the demo PINs. To use another compose file or project, set `COMPOSE_FILE` and `COMPOSE_PROJECT`.
+2. In a terminal, run `scripts/dev/fake-frequenteasy.sh`. The fake is not in the backend image, so the script first copies `backend/app/dev/` into the running container, then runs `docker compose exec -d backend python -m app.dev.fake_frequenteasy ...` and prints the address, the key and the demo PINs. To use another compose file or project, set `COMPOSE_FILE` and `COMPOSE_PROJECT`.
    - Address: `http://127.0.0.1:8099`
    - Key: `demo-key-frequenteasy`
    - `111111` Ana, 1 cerveza gratis
