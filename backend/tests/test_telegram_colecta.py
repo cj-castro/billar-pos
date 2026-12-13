@@ -6,6 +6,7 @@ unless DATABASE_URL names a database containing "scratch". Run:
     cd backend && DATABASE_URL=postgresql://.../billar_scratch python -m tests.test_telegram_colecta
 """
 import os
+import secrets
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -134,7 +135,7 @@ app.config['TESTING'] = True
 with app.app_context():
     def make_user(username, role, active):
         user = User(username=username, name=f'Test {username}', role=role, is_active=active)
-        user.set_password('not-used-by-this-test')
+        user.set_password(secrets.token_urlsafe(16))  # throwaway scratch-DB user
         db.session.add(user)
         db.session.commit()
         return user
