@@ -95,7 +95,8 @@ Telegram, any change to the web app, the backend API, the database or mobile.
 
 ## Setup at the bar (CJ)
 
-1. Each person opens the bot, presses Start and sends `/miid`.
+1. After the release is installed, each person opens the bot, presses Start and
+   sends `/miid`.
 2. Add `COLECTA_USERS` to the bar's `.env`.
-3. After the release is installed, restart the bot and register one small test
-   pickup. Delete it on the Colectas page.
+3. Recreate the `telegram-bot` container, register one small test pickup and
+   delete it on the Colectas page.
