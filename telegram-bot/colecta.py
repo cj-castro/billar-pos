@@ -163,7 +163,8 @@ class PendingStore:
         item = self._items.get(token)
         if not item or item[2] <= now:
             self._items.pop(token, None)
-            raise ColectaError('Esa confirmación ya no está disponible. Envía /colecta otra vez.')
+            raise ColectaError('Esa confirmación ya no está disponible. Revisa la página de '
+                               'Colectas antes de enviar /colecta otra vez.')
         if item[0] != user_id:
             raise ColectaError('Solo quien envió la colecta puede confirmarla.')
         del self._items[token]

@@ -117,6 +117,17 @@ refused('confirm: second press', store.take, token, 111, SENT)
 refused('confirm: unknown (bot restarted)', PendingStore().take, token, 111, SENT)
 refused('confirm: expired', store.take, store.add(111, p, SENT), 111, SENT + timedelta(minutes=11))
 
+# ---------- wiring (the bot needs the Telegram library, which the backend lacks) ----------
+dockerfile = (ROOT / 'telegram-bot' / 'Dockerfile').read_text()
+bot_source = (ROOT / 'telegram-bot' / 'bot.py').read_text()
+compile(bot_source, 'bot.py', 'exec')
+check('the image ships colecta.py', 'colecta.py' in dockerfile)
+check('the bot has /colecta and /miid',
+      'CommandHandler("colecta"' in bot_source and 'CommandHandler("miid"' in bot_source)
+check('edited messages never register', 'filters.UpdateType.MESSAGE' in bot_source)
+check('every command goes through the access guard',
+      'filters.COMMAND' in bot_source and 'group=-1' in bot_source)
+
 # ---------- database ----------
 app = create_app()
 app.config['TESTING'] = True
