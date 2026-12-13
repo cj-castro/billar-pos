@@ -35,3 +35,5 @@ test_064_bola8_res_doble_cheese
 test_item_replace
 test_requested_bill_table
 test_serve_without
+test_waiting_list
+test_telegram_colecta

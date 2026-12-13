@@ -3,9 +3,13 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from sqlalchemy import create_engine, text
-from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import (Application, ApplicationHandlerStop, CallbackQueryHandler,
+                          CommandHandler, ContextTypes, MessageHandler, filters)
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+from colecta import (ColectaError, PendingStore, admin_name, format_money, may_run,
+                     parse_command, parse_users, recipients, save_pickup)
 
 # The bar's wall clock. Every "today" / "yesterday" in this bot means the bar's
 # calendar day, never the server's (the container and the database run in UTC).
@@ -25,6 +29,13 @@ logging.basicConfig(
 )
 
 engine = create_engine(DATABASE_URL)
+
+# Who may register a safe pickup. A bad entry is logged and skipped: the bot
+# must always start, or the bar's updater rolls the release back.
+COLECTA_USERS, _bad_entries = parse_users(os.environ.get('COLECTA_USERS'))
+for _entry in _bad_entries:
+    logging.error(f"COLECTA_USERS: ignored bad entry {_entry!r} (expected <telegram_id>:<pos_username>)")
+pending_pickups = PendingStore()
 
 # ===================== SALES HELPERS =====================
 
@@ -405,6 +416,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/staffdates - Show available dates\n"
         "/hourly - Sales by hour today\n"
         "/profit - Product profitability (top/bottom 5)\n\n"
+        "🔐 CAJA FUERTE:\n"
+        "/colecta <monto> [cuándo] [nota] - Registrar colecta\n"
+        "/miid - Tu ID de Telegram\n\n"
         "🔧 OTHER:\n"
         "/report - Full admin daily report\n"
         "/tables - List all tables (debug)"
@@ -717,9 +731,6 @@ async def list_tables(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"❌ Error: {e}")
 
 async def full_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if str(update.effective_user.id) != ADMIN_CHAT_ID:
-        await update.message.reply_text("⛔ Unauthorized.")
-        return
     try:
         daily = fetch_daily_sales()
         top = fetch_top_products(7)
@@ -730,6 +741,90 @@ async def full_report(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         msg = f"❌ DB Error: {e}"
     await update.message.reply_text(msg)
+
+# ===================== ACCESS =====================
+
+async def access_guard(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Runs before every command (handler group -1)."""
+    message = update.effective_message
+    command = message.text.split()[0][1:].split('@')[0].lower()
+    user = update.effective_user
+    user_id = user.id if user else None
+    if may_run(command, user_id, update.effective_chat.id, ADMIN_CHAT_ID, COLECTA_USERS):
+        return
+    if command == 'colecta' and user_id in COLECTA_USERS:
+        await message.reply_text("Envía /colecta en un chat privado con el bot.")
+    else:
+        await message.reply_text("⛔ No autorizado.")
+    raise ApplicationHandlerStop
+
+# ===================== COLECTA (safe pickup) =====================
+
+async def my_id(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(f"Tu ID de Telegram es {update.effective_user.id}")
+
+
+async def colecta_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    try:
+        pickup = parse_command(context.args, update.message.date, BAR_TZ)
+        name = admin_name(engine, COLECTA_USERS[user_id])
+        if not name:
+            raise ColectaError("Tu usuario del POS no es un administrador activo.")
+    except ColectaError as e:
+        await update.message.reply_text(str(e))
+        return
+    except Exception as e:
+        logging.error(f"/colecta failed: {e}")
+        await update.message.reply_text("⚠️ No se pudo consultar el POS. No se guardó nada.")
+        return
+    token = pending_pickups.add(user_id, pickup, datetime.now(BAR_TZ))
+    lines = ["¿Registrar esta colecta?",
+             f"💵 {format_money(pickup.amount_cents)}",
+             f"🕒 {pickup.collected_at.astimezone(BAR_TZ):%d/%m %H:%M}"]
+    if pickup.note:
+        lines.append(f"📝 {pickup.note}")
+    lines.append(f"👤 {name}")
+    buttons = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Confirmar", callback_data=f"colecta:ok:{token}"),
+        InlineKeyboardButton("✖ Cancelar", callback_data=f"colecta:no:{token}")]])
+    await update.message.reply_text("\n".join(lines), reply_markup=buttons)
+
+
+async def colecta_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    try:
+        await query.answer()
+    except Exception as e:      # an old button press must not stop the handler
+        logging.warning(f"colecta: could not answer the button: {e}")
+    _, action, token = query.data.split(':', 2)
+    user_id = query.from_user.id
+    try:
+        pickup = pending_pickups.take(token, user_id, datetime.now(BAR_TZ))
+        if action != 'ok':
+            await query.edit_message_text("Cancelado. No se guardó nada.")
+            return
+        _, name = save_pickup(engine, pickup, COLECTA_USERS[user_id], BAR_TZ)
+    except ColectaError as e:
+        await query.edit_message_text(str(e))
+        return
+    except Exception as e:
+        logging.error(f"colecta: saving failed: {e}")
+        await query.edit_message_text(
+            "⚠️ No pude confirmar el registro. Revisa la página de Colectas antes de enviarlo otra vez.")
+        return
+
+    line = (f"🔐 Colecta registrada: {format_money(pickup.amount_cents)} — {name}, "
+            f"{pickup.collected_at.astimezone(BAR_TZ):%d/%m %H:%M}")
+    try:
+        await query.edit_message_text(line)
+    except Exception as e:      # already saved: still tell the others
+        logging.error(f"colecta: saved, but could not update the question: {e}")
+    for chat_id in recipients(COLECTA_USERS, ADMIN_CHAT_ID, user_id):
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=line)
+        except Exception as e:
+            logging.warning(f"colecta: alert to {chat_id} failed: {e}")
 
 # ===================== SCHEDULED JOBS =====================
 
@@ -875,7 +970,13 @@ async def send_purchase_forecast(context: ContextTypes.DEFAULT_TYPE):
 def main():
     app = Application.builder().token(TOKEN).build()
 
+    # Group -1 runs first and stops the update when the sender is not allowed.
+    app.add_handler(MessageHandler(filters.COMMAND, access_guard), group=-1)
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("miid", my_id))
+    # New messages only: editing a sent /colecta must not ask again.
+    app.add_handler(CommandHandler("colecta", colecta_cmd, filters=filters.UpdateType.MESSAGE))
+    app.add_handler(CallbackQueryHandler(colecta_button, pattern=r"^colecta:(ok|no):"))
     app.add_handler(CommandHandler("daily", daily_sales))
     app.add_handler(CommandHandler("todaysales", today_top_sales))   # <-- ADD THIS LINE
     app.add_handler(CommandHandler("topsales", top_sales_week))

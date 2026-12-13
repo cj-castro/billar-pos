@@ -573,7 +573,7 @@ export default function FloorMapPage() {
               {/* Waiting list picker — shown when there are waiting entries */}
               {waitingList.length > 0 && (
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">📋 Desde lista de espera</label>
+                  <label className="text-xs text-slate-400 block mb-1">📋 {t('waitingList.fromList')}</label>
                   <select
                     value={selectedWlEntry}
                     onChange={e => {
@@ -584,10 +584,12 @@ export default function FloorMapPage() {
                     }}
                     className="w-full bg-slate-700 border border-slate-600 rounded-lg px-3 py-2 text-sm"
                   >
-                    <option value="">— Seleccionar de lista de espera —</option>
+                    <option value="">{t('waitingList.pickFromList')}</option>
                     {waitingList.map((e: any) => (
                       <option key={e.id} value={e.id}>
-                        #{e.position} · {e.party_name} ({e.party_size} personas)
+                        {e.status === 'SEATED' && e.floor_resource_code
+                          ? t('waitingList.pickOptionSeated', { position: e.position, name: e.party_name, count: e.party_size, code: e.floor_resource_code })
+                          : t('waitingList.pickOption', { position: e.position, name: e.party_name, count: e.party_size })}
                       </option>
                     ))}
                   </select>
@@ -595,7 +597,7 @@ export default function FloorMapPage() {
               )}
               <div>
                 <label className="text-xs text-slate-400 block mb-1">
-                  {waitingList.length > 0 ? 'O escribir nombre manualmente' : 'Nombre del Grupo / Invitado'}
+                  {waitingList.length > 0 ? t('waitingList.orTypeName') : t('waitingList.groupName')}
                 </label>
                 <input
                   value={pendingName}

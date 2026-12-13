@@ -715,6 +715,32 @@ It starts again with `up -d`.
 
 ---
 
+## Telegram: who can register a colecta
+
+Do this once, after the release that adds `/colecta` is installed.
+
+After that release, the bot answers only `ADMIN_CHAT_ID` and the accounts in
+`COLECTA_USERS`. `/miid` answers anyone.
+
+1. Each person opens the bot, presses **Start** and sends `/miid`. The bot
+   answers **Start** with "No autorizado" until the person is in the list. This
+   is expected.
+2. In `.env`, add one line with each Telegram ID and that person's POS
+   username. The user must be an active ADMIN in the POS.
+
+   ```
+   COLECTA_USERS=<telegram_id>:<pos_username>,<telegram_id>:<pos_username>
+   ```
+
+3. Apply it. A plain restart does not read `.env` again.
+
+   ```
+   docker compose -f docker-compose.bar.yml up -d telegram-bot
+   ```
+
+4. Send `/colecta 1`, press **Confirmar**, then delete that pickup on the
+   Colectas page.
+
 ## Security note for CJ
 
 Two other GitHub accounts, `zedfauji` and `jpicos2101`, have **write** access to

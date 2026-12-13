@@ -30,7 +30,7 @@ APP_SERVICES = {"backend": "backend", "frontend": "frontend", "scheduler": "back
 ALL_SERVICES = {"postgres"} | set(APP_SERVICES)
 OPTIONAL_KEYS = ("TELEGRAM_TOKEN", "ADMIN_CHAT_ID", "SLACK_WEBHOOK_URL", "GHCR_USER", "GHCR_TOKEN",
                  "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "S3_BUCKET",
-                 "SMTP_USER", "SMTP_PASSWORD")
+                 "SMTP_USER", "SMTP_PASSWORD", "COLECTA_USERS")
 BAR_HOST_DIR_REQ = "${BAR_HOST_DIR:?set BAR_HOST_DIR in .env (Windows path of the billiards folder)}"
 UPDATER_ENV = ("GHCR_USER", "GHCR_TOKEN", "BAR_HOST_DIR", "SLACK_WEBHOOK_URL", "TELEGRAM_TOKEN",
                "ADMIN_CHAT_ID", "TZ", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB",
