@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from sqlalchemy import text
+
 MAX_BACK = timedelta(days=7)
 CONFIRM_TTL = timedelta(minutes=10)
 MAX_CENTS = 2147483647          # safe_collections.amount_cents is a 32-bit integer
@@ -166,3 +168,37 @@ class PendingStore:
             raise ColectaError('Solo quien envió la colecta puede confirmarla.')
         del self._items[token]
         return item[1]
+
+
+# ---------- database ----------
+
+def admin_name(engine, username):
+    """Name of the active ADMIN with this POS username, or None."""
+    with engine.connect() as conn:
+        return conn.execute(text(
+            "SELECT name FROM users WHERE username = :u AND role = 'ADMIN' AND is_active"),
+            {'u': username}).scalar()
+
+
+def save_pickup(engine, pickup, username, tz):
+    """Insert the pickup -> (row id, admin name).
+
+    One statement checks the admin and inserts, so a user demoted a moment
+    ago cannot slip in between.
+    """
+    with engine.begin() as conn:
+        row = conn.execute(text("""
+            WITH who AS (
+                SELECT id, name FROM users
+                 WHERE username = :u AND role = 'ADMIN' AND is_active
+            ), saved AS (
+                INSERT INTO safe_collections (amount_cents, collected_by, notes, created_at)
+                SELECT :amount, id, :notes, :created_at FROM who
+                RETURNING id
+            )
+            SELECT saved.id, who.name FROM saved, who
+        """), {'u': username, 'amount': pickup.amount_cents,
+               'notes': build_notes(pickup, tz), 'created_at': pickup.collected_at}).first()
+    if not row:
+        raise ColectaError('Tu usuario del POS no es un administrador activo. No se guardó nada.')
+    return row[0], row[1]
