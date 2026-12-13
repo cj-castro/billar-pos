@@ -1,0 +1,4 @@
+# Dev-only code stays out of the image that ships to the bar.
+# app/dev/ holds the in-memory fake of frequenteasy used by tests and local
+# trials; scripts/dev/fake-frequenteasy.sh copies it into a local container.
+app/dev/
