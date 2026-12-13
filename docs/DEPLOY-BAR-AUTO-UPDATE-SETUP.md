@@ -722,7 +722,9 @@ Do this once, after the release that adds `/colecta` is installed.
 After that release, the bot answers only `ADMIN_CHAT_ID` and the accounts in
 `COLECTA_USERS`. `/miid` answers anyone.
 
-1. Each person opens the bot, presses **Start** and sends `/miid`.
+1. Each person opens the bot, presses **Start** and sends `/miid`. The bot
+   answers **Start** with "No autorizado" until the person is in the list. This
+   is expected.
 2. In `.env`, add one line with each Telegram ID and that person's POS
    username. The user must be an active ADMIN in the POS.
 
