@@ -19,6 +19,7 @@ import ModifiersPage from './pages/manager/ModifiersPage'
 import PromotionsPage from './pages/manager/PromotionsPage'
 import LicenseBanner from './components/LicenseBanner'
 import LicenseLockPage from './pages/LicenseLockPage'
+import TeamBonusPage from './pages/TeamBonusPage'
 import { useLicense } from './components/LicenseSettings'
 import ReceiptPreviewModal from './components/ReceiptPreviewModal'
 import { SocketProvider } from './hooks/useSocket'
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="/ticket/:id" element={<RequireAuth><TicketPage /></RequireAuth>} />
         <Route path="/queue/kitchen" element={<RequireAuth roles={['KITCHEN_STAFF','BAR_STAFF','WAITER','MANAGER','ADMIN']}><KitchenQueuePage /></RequireAuth>} />
         <Route path="/queue/bar" element={<RequireAuth roles={['KITCHEN_STAFF','BAR_STAFF','WAITER','MANAGER','ADMIN']}><BarQueuePage /></RequireAuth>} />
+        <Route path="/meta" element={<RequireAuth><TeamBonusPage /></RequireAuth>} />
         <Route path="/manager" element={<RequireAuth roles={['MANAGER','ADMIN']}><ManagerDashboard /></RequireAuth>} />
         {/* Reportes (batch D3): six pages for the owner; Analítica and the old Reportes live inside. */}
         <Route path="/manager/reportes" element={<RequireAuth roles={['ADMIN']}><ReportsHub /></RequireAuth>} />

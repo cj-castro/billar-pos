@@ -37,3 +37,4 @@ test_requested_bill_table
 test_serve_without
 test_waiting_list
 test_telegram_colecta
+test_team_bonus
