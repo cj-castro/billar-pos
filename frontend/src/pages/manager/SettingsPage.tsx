@@ -7,6 +7,7 @@ import client from '../../api/client'
 import toast from 'react-hot-toast'
 import { VenueSettings } from '../../components/VenueSettings'
 import { OwnerLimits } from '../../components/OwnerLimits'
+import { TeamBonusSettings } from '../../components/TeamBonusSettings'
 import { FixedCostsSettings } from '../../components/FixedCostsSettings'
 import { LicenseSettings } from '../../components/LicenseSettings'
 import { LoyaltySettings, LoyaltyRewardsReadOnly } from '../../components/LoyaltySettings'
@@ -91,6 +92,7 @@ export default function SettingsPage() {
         <h1 className="text-2xl font-bold mb-6">⚙️ {t('settings.title')}</h1>
         {isAdmin && <VenueSettings />}
         {isAdmin && <OwnerLimits />}
+        {isAdmin && <TeamBonusSettings />}
         {isAdmin && <FixedCostsSettings />}
         {isAdmin && <LicenseSettings />}
         {isAdmin && (

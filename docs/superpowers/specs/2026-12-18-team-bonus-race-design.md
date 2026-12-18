@@ -1,6 +1,6 @@
 # Design: "Meta de la semana" — the team bonus race screen
 
-**Status:** for CJ's approval, 2026-12-18. No code yet.
+**Status:** approved by CJ on 2026-12-18 ("Build it" on the mockup). Questions 2 and 3 below were built as assumed; CJ can still change them in review.
 **High-risk area:** none. Read-only reports plus new settings keys; no change to
 tickets, payments, cash sessions or billing.
 

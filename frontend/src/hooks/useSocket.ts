@@ -68,6 +68,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       })
       qc.invalidateQueries({ queryKey: ['tickets-reopened'] })
       qc.invalidateQueries({ queryKey: ['tickets-pending-payment'] })
+      // A close frees a table: refresh the weekly-goal screen if it is open.
+      qc.invalidateQueries({ queryKey: ['team-bonus'] })
     })
 
     // Waiting list updated by any user action

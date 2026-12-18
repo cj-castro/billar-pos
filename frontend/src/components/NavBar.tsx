@@ -84,6 +84,9 @@ export default function NavBar() {
                 {t('nav.bar')}<Badge count={barCount} />
               </Link>
             )}
+            <Link to="/meta" className={`hover:text-white transition-colors ${isActive('/meta') ? 'text-white font-semibold' : 'text-slate-300'}`}>
+              🏁 {t('nav.meta')}
+            </Link>
             {showManager && (
               <Link to="/manager" className={`hover:text-white transition-colors ${isActive('/manager') ? 'text-white font-semibold' : 'text-slate-300'}`}>
                 {t('nav.manager')}
@@ -152,6 +155,12 @@ export default function NavBar() {
               <span>{t('nav.bar')}</span>
             </Link>
           )}
+
+          {/* Weekly goal (team bonus) — every role */}
+          <Link to="/meta" onClick={close} className={tabCls(isActive('/meta'))}>
+            <span className="text-xl">🏁</span>
+            <span>{t('nav.meta')}</span>
+          </Link>
 
           {/* Manager */}
           {showManager && (

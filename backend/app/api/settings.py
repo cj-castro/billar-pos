@@ -49,6 +49,10 @@ _NUMERIC_KEYS = {
     'staff.allowance_cents':   (0, 10_000_000, 'Consumo libre de personal por día (centavos)'),
     'purchasing.safety_pct':   (0, 200, 'Colchón del pronóstico de compras (%)'),
     'cash.drawer_fund_cents':  (0, 10_000_000, 'Fondo de caja (centavos)'),
+    # Meta de la semana (team bonus). Owner-only like every non-manager key.
+    'team_bonus.goal_cents':   (0, 1_000_000_000, 'Meta semanal de ventas (centavos)'),
+    'team_bonus.rate_bp':      (0, 10_000, 'Porcentaje del bono (puntos base, 300 = 3%)'),
+    'team_bonus.staff_count':  (0, 100, 'Personas que comparten el bono'),
 }
 
 
@@ -97,6 +101,22 @@ def put_setting(key: str):
         if n < lo or n > hi:
             return jsonify({'error': 'VALIDATION', 'message': f'{what}: entre {lo} y {hi}'}), 422
         value = str(n)
+
+    if key == 'team_bonus.runner':
+        value = value.strip().lower()
+        if value not in ('horse', 'car'):
+            return jsonify({'error': 'VALIDATION',
+                            'message': 'Corredor: "horse" o "car"'}), 422
+
+    if key == 'team_bonus.start_date':
+        value = value.strip()
+        if value:
+            from datetime import date as _date
+            try:
+                _date.fromisoformat(value)
+            except ValueError:
+                return jsonify({'error': 'VALIDATION',
+                                'message': 'Inicio del bono: fecha AAAA-MM-DD'}), 422
 
     if key == 'printing.mode':
         value = value.strip().lower()
