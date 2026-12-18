@@ -11,6 +11,7 @@ import { formatMXN } from '../utils/money'
  * amounts come from GET /team-bonus/week; the goal and rate are owner settings.
  */
 export interface TeamBonusWeek {
+  enabled: true
   week_start: string
   week_end: string
   configured: boolean
@@ -49,7 +50,7 @@ function day(iso: string, lang: string) {
 export default function TeamBonusPage() {
   const { t, i18n } = useTranslation()
   const lang = i18n.language?.startsWith('en') ? 'en' : 'es'
-  const { data, isLoading, isError } = useQuery<TeamBonusWeek>({
+  const { data, isLoading, isError } = useQuery<TeamBonusWeek | { enabled: false }>({
     queryKey: ['team-bonus'],
     queryFn: () => client.get('/team-bonus/week').then(r => r.data),
     refetchInterval: 60_000,
@@ -61,13 +62,19 @@ export default function TeamBonusPage() {
       <main className="max-w-5xl mx-auto p-4 md:p-6 space-y-5">
         {isLoading && <p className="text-slate-400">{t('common.loading', 'Cargando…')}</p>}
         {isError && <p className="text-red-400">{t('teamBonus.loadError')}</p>}
-        {data && !data.configured && (
+        {data && !data.enabled && (
+          <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 text-center space-y-2">
+            <h1 className="text-2xl font-bold">{t('teamBonus.title')}</h1>
+            <p className="text-slate-400">{t('teamBonus.hidden')}</p>
+          </section>
+        )}
+        {data && data.enabled && !data.configured && (
           <section className="bg-slate-900 border border-slate-800 rounded-xl p-6 text-center space-y-2">
             <h1 className="text-2xl font-bold">{t('teamBonus.title')}</h1>
             <p className="text-slate-400">{t('teamBonus.notConfigured')}</p>
           </section>
         )}
-        {data && data.configured && <Race data={data} lang={lang} />}
+        {data && data.enabled && data.configured && <Race data={data} lang={lang} />}
       </main>
     </div>
   )

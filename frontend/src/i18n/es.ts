@@ -831,6 +831,8 @@ export default {
     noMatchIn: 'Nada coincide con "{{q}}" en {{name}}.',
   },
   teamBonus: {
+    hidden: 'Esta pantalla está oculta. El dueño la puede mostrar en Ajustes.',
+    settingsShown: 'Mostrar la pantalla Meta al equipo (botón 🏁)',
     title: 'Meta de la semana',
     sales: 'Ventas de la semana',
     tips: 'Propinas de la semana',

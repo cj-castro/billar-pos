@@ -19,6 +19,7 @@ RATE_KEY = 'team_bonus.rate_bp'
 STAFF_KEY = 'team_bonus.staff_count'
 START_KEY = 'team_bonus.start_date'
 RUNNER_KEY = 'team_bonus.runner'
+ENABLED_KEY = 'team_bonus.enabled'   # owner's show/hide switch, off by default
 
 RUNNERS = ('horse', 'car')
 
@@ -46,8 +47,18 @@ def _parse_date(value: str) -> date | None:
         return None
 
 
+def enabled() -> bool:
+    return settings_svc.get_bool(ENABLED_KEY, False)
+
+
 def week_status(today: date | None = None) -> dict:
-    """Everything the race screen needs for the week holding `today`."""
+    """Everything the race screen needs for the week holding `today`.
+
+    While the owner keeps the screen hidden, only {'enabled': False} is returned:
+    the figures are not shown to anyone through this endpoint.
+    """
+    if not enabled():
+        return {'enabled': False}
     today = today or venue_svc.business_today()
     monday, sunday = week_of(today)
     start = venue_svc.business_day_start(monday)
@@ -72,6 +83,7 @@ def week_status(today: date | None = None) -> dict:
 
     bonus, per = compute_bonus(sales, goal, rate, staff)
     return {
+        'enabled': True,
         'week_start': monday.isoformat(),
         'week_end': sunday.isoformat(),
         'configured': goal > 0,

@@ -831,6 +831,8 @@ export default {
     noMatchIn: 'Nothing matches "{{q}}" in {{name}}.',
   },
   teamBonus: {
+    hidden: 'This screen is hidden. The owner can show it in Settings.',
+    settingsShown: 'Show the Goal screen to the team (🏁 button)',
     title: 'Weekly goal',
     sales: "This week's sales",
     tips: "This week's tips",

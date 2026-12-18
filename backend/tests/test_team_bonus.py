@@ -47,7 +47,7 @@ app = create_app()
 app.config['TESTING'] = True
 client = app.test_client()
 
-KEYS = (tb.GOAL_KEY, tb.RATE_KEY, tb.STAFF_KEY, tb.START_KEY, tb.RUNNER_KEY)
+KEYS = (tb.GOAL_KEY, tb.RATE_KEY, tb.STAFF_KEY, tb.START_KEY, tb.RUNNER_KEY, tb.ENABLED_KEY)
 MONDAY = date(2020, 3, 2)          # a week no other test touches
 made: list[str] = []
 
@@ -106,6 +106,11 @@ with app.app_context():
         db.session.commit()
 
         w = tb.week_status(MONDAY + timedelta(days=3))
+        check('2.0 hidden by default: nothing but enabled=false', w == {'enabled': False}, str(w))
+        db.session.add(Setting(key=tb.ENABLED_KEY, value='on'))
+        db.session.commit()
+
+        w = tb.week_status(MONDAY + timedelta(days=3))
         check('2.1 sales = closed tickets inside the business week only',
               w['sales_cents'] == 110_000 and w['tickets'] == 2, f"{w['sales_cents']} {w['tickets']}")
         check('2.2 tips apart, not in sales', w['tips_cents'] == 9_000, str(w['tips_cents']))
@@ -140,6 +145,11 @@ with app.app_context():
         check('4.2 no costs, cash or margins in the answer',
               not any(k for k in body if any(w_ in k for w_ in ('cost', 'cash', 'margin', 'profit'))),
               str(sorted(body)))
+        check('4.4 manager cannot show or hide it', put(tb.ENABLED_KEY, 'off', HM) == 403)
+        check('4.5 owner hides it: endpoint gives no figures',
+              put(tb.ENABLED_KEY, 'no') == 200
+              and (client.get('/api/v1/team-bonus/week', headers=HW).get_json() or {}) == {'enabled': False}
+              and Setting.query.get(tb.ENABLED_KEY).value == 'off')
         check('4.3 login required', client.get('/api/v1/team-bonus/week').status_code == 401)
     finally:
         db.session.rollback()

@@ -102,6 +102,10 @@ def put_setting(key: str):
             return jsonify({'error': 'VALIDATION', 'message': f'{what}: entre {lo} y {hi}'}), 422
         value = str(n)
 
+    if key == 'team_bonus.enabled':
+        from ..services import settings_svc as _ss
+        value = 'on' if _ss.is_truthy(value) else 'off'
+
     if key == 'team_bonus.runner':
         value = value.strip().lower()
         if value not in ('horse', 'car'):

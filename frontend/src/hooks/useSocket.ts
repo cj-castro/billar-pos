@@ -119,6 +119,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       qc.invalidateQueries({ queryKey: ['settings', key] })
       // Venue name / timezone / currency / logo changed: reload it everywhere.
       if (key.startsWith('venue.')) qc.invalidateQueries({ queryKey: ['venue'] })
+      // Weekly-goal settings (incl. the show/hide switch): redraw the screen.
+      if (key.startsWith('team_bonus.')) qc.invalidateQueries({ queryKey: ['team-bonus'] })
     })
 
     return () => {

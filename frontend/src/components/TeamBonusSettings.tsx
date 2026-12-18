@@ -10,6 +10,8 @@ import client from '../api/client'
  *   team_bonus.staff_count  how many people share the bonus
  *   team_bonus.start_date   first Monday that counts (before it: practice)
  *   team_bonus.runner       'horse' | 'car'
+ *   team_bonus.enabled      'on' | 'off' -- show or hide the screen and its
+ *                           Meta button for everyone (off by default)
  * Empty goal = the screen says the goal is not set up yet.
  */
 const K = {
@@ -18,7 +20,9 @@ const K = {
   staff: 'team_bonus.staff_count',
   start: 'team_bonus.start_date',
   runner: 'team_bonus.runner',
+  enabled: 'team_bonus.enabled',
 }
+const TRUTHY = new Set(['1', 'true', 't', 'yes', 'y', 'on'])
 
 export function TeamBonusSettings() {
   const { t } = useTranslation()
@@ -27,13 +31,15 @@ export function TeamBonusSettings() {
   const [staff, setStaff] = useState('')
   const [start, setStart] = useState('')
   const [runner, setRunner] = useState<'horse' | 'car'>('horse')
+  const [shown, setShown] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
     const get = (k: string) => client.get(`/settings/${k}`).then(r => String(r.data?.value ?? ''))
-    Promise.all([get(K.goal), get(K.rate), get(K.staff), get(K.start), get(K.runner)])
-      .then(([g, r, s, d, run]) => {
+    Promise.all([get(K.goal), get(K.rate), get(K.staff), get(K.start), get(K.runner), get(K.enabled)])
+      .then(([g, r, s, d, run, en]) => {
+        setShown(TRUTHY.has(en.trim().toLowerCase()))
         setGoal(g ? String(Number(g) / 100) : '')
         setRate(r ? String(Number(r) / 100) : '')
         setStaff(s)
@@ -57,6 +63,7 @@ export function TeamBonusSettings() {
       await client.put(`/settings/${K.staff}`, { value: String(s) })
       await client.put(`/settings/${K.start}`, { value: start })
       await client.put(`/settings/${K.runner}`, { value: runner })
+      await client.put(`/settings/${K.enabled}`, { value: shown ? 'on' : 'off' })
       toast.success(t('teamBonus.settingsSaved'))
     } catch (err: any) {
       toast.error(err.response?.data?.message || t('teamBonus.settingsSaveError'))
@@ -68,6 +75,11 @@ export function TeamBonusSettings() {
     <section className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
       <h2 className="font-semibold">{t('teamBonus.settingsTitle')}</h2>
       <p className="text-xs text-slate-400">{t('teamBonus.settingsHelp')}</p>
+      <label className="flex items-center gap-3 text-sm cursor-pointer">
+        <input id="tb-shown" type="checkbox" className="w-5 h-5 accent-sky-500"
+               checked={shown} onChange={e => setShown(e.target.checked)} />
+        <span>{t('teamBonus.settingsShown')}</span>
+      </label>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="text-sm space-y-1">
           <span>{t('teamBonus.settingsGoal')}</span>

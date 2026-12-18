@@ -64,6 +64,7 @@ set up yet.
 | `team_bonus.staff_count` | How many people share the bonus |
 | `team_bonus.start_date` | First Monday the bonus counts |
 | `team_bonus.runner` | `horse` or `car` |
+| `team_bonus.enabled` | Show or hide the screen and its Meta button for everyone (off by default; CJ asked for this switch on 2026-12-18) |
 
 Before `start_date` the screen still works, with a banner "De práctica: el bono
 empieza el lunes …", so the team can get used to it.
@@ -72,7 +73,9 @@ empieza el lunes …", so the team can get used to it.
 
 - New route `/meta`, open to every logged-in role (WAITER, BAR_STAFF,
   KITCHEN_STAFF, MANAGER, ADMIN).
-- A "Meta" button in the NavBar (desktop and the bottom tabs).
+- A "Meta" button in the NavBar (desktop and the bottom tabs), shown only while
+  `team_bonus.enabled` is on. While hidden, the endpoint returns only
+  `{"enabled": false}` and the page says the owner can show it in Ajustes.
 - Backend: `GET /api/v1/team-bonus/week` returns the week, sales, tips, goal,
   bonus and per-person amounts, runner and start date. JWT required, any role.
   The settings keys themselves stay writable by ADMIN only.

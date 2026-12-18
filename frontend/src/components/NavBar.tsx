@@ -25,6 +25,16 @@ export default function NavBar() {
     enabled: !!user,
     staleTime: 10_000,
   })
+  // Owner's show/hide switch for the weekly-goal screen (Ajustes). Refreshed on
+  // the settings:changed socket event through the ['settings', key] query key.
+  const { data: metaOn } = useQuery({
+    queryKey: ['settings', 'team_bonus.enabled'],
+    queryFn: () => client.get('/settings/team_bonus.enabled')
+      .then(r => ['1', 'true', 't', 'yes', 'y', 'on'].includes(String(r.data?.value ?? '').trim().toLowerCase())),
+    enabled: !!user,
+    staleTime: 60_000,
+  })
+  const showMeta = !!user && metaOn === true
   const kitchenCount: number = queueCounts?.kitchen ?? 0
   const barCount: number = queueCounts?.bar ?? 0
 
@@ -84,9 +94,11 @@ export default function NavBar() {
                 {t('nav.bar')}<Badge count={barCount} />
               </Link>
             )}
-            <Link to="/meta" className={`hover:text-white transition-colors ${isActive('/meta') ? 'text-white font-semibold' : 'text-slate-300'}`}>
-              🏁 {t('nav.meta')}
-            </Link>
+            {showMeta && (
+              <Link to="/meta" className={`hover:text-white transition-colors ${isActive('/meta') ? 'text-white font-semibold' : 'text-slate-300'}`}>
+                🏁 {t('nav.meta')}
+              </Link>
+            )}
             {showManager && (
               <Link to="/manager" className={`hover:text-white transition-colors ${isActive('/manager') ? 'text-white font-semibold' : 'text-slate-300'}`}>
                 {t('nav.manager')}
@@ -157,10 +169,12 @@ export default function NavBar() {
           )}
 
           {/* Weekly goal (team bonus) — every role */}
-          <Link to="/meta" onClick={close} className={tabCls(isActive('/meta'))}>
-            <span className="text-xl">🏁</span>
-            <span>{t('nav.meta')}</span>
-          </Link>
+          {showMeta && (
+            <Link to="/meta" onClick={close} className={tabCls(isActive('/meta'))}>
+              <span className="text-xl">🏁</span>
+              <span>{t('nav.meta')}</span>
+            </Link>
+          )}
 
           {/* Manager */}
           {showManager && (
