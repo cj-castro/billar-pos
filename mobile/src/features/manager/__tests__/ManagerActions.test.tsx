@@ -2,6 +2,9 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import type { Ticket } from '../../../domain/types';
 import { useAuthStore } from '../../../state/authStore';
 import { httpError, mockApi, online, renderScreen } from '../../waiter/testing/testkit';
+import { StyleSheet } from 'react-native';
+import { colors } from '../../../theme/tokens';
+import { haptic } from '../../../utils/haptics';
 import { ManagerActions } from '../ManagerActions';
 
 const base = { id: 't1', status: 'OPEN', payment_type: 'CASH', tendered_cents: 20000, tip_cents: 1000, timer_sessions: [], available_promotions: [], edited_after_close: false };
@@ -116,6 +119,18 @@ describe('ManagerActions flows', () => {
     await press('reprint-dialog-confirm');
     expect(await screen.findByText(/No se imprimió nada/)).toBeTruthy();
     expect(screen.queryByText('Enviado a la impresora')).toBeNull();
+    expect(StyleSheet.flatten(screen.getByTestId('toast').props.style).backgroundColor).toBe(colors.infoTint); // neutral, not success
+  });
+
+  it('reprint in screen mode gives no success haptic', async () => {
+    as('MANAGER');
+    const spy = jest.spyOn(haptic, 'success');
+    mockApi({ 'POST /tickets/t1/reprint': { data: { ok: true, mode: 'screen' } } });
+    await show(tk());
+    await press('mgr-reprint');
+    await press('reprint-dialog-confirm');
+    await screen.findByText(/No se imprimió nada/);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('edit payment is not offered when the server says the owner only can edit it', async () => {

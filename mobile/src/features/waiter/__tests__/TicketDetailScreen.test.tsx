@@ -203,6 +203,14 @@ describe('TicketDetailScreen', () => {
     expect(await screen.findByText('Aún no hay productos')).toBeTruthy();
   });
 
+  it('STAFF ticket: no Cobrar / Pedir cuenta, shows the POS-close note', async () => {
+    api({ ...richTicket(), ticket_type: 'STAFF' } as never);
+    await renderScreen(<TicketDetailScreen ticketId="t1" mode="waiter" />);
+    expect(await screen.findByText('El consumo del personal se cierra desde el POS.')).toBeTruthy();
+    expect(screen.queryByTestId('ticket-pay')).toBeNull();
+    expect(screen.queryByTestId('ticket-request-bill')).toBeNull();
+  });
+
   it('closed ticket is read-only: no actions', async () => {
     api(ticket({ status: 'CLOSED' }));
     await renderScreen(<TicketDetailScreen ticketId="t1" mode="waiter" />);

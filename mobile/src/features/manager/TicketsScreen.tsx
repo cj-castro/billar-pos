@@ -17,6 +17,7 @@ import { ScreenHeader } from '../../components/ScreenHeader';
 import { ScreenScaffold } from '../../components/ScreenScaffold';
 import { StatusChip } from '../../components/StatusChip';
 import { colors, radii, spacing } from '../../theme/tokens';
+import { isLicenseError } from '../../utils/errorMessage';
 import { formatMXN } from '../../utils/money';
 import { useNow } from '../../utils/useNow';
 import { MANAGER_POLL_MS, mk } from './keys';
@@ -103,7 +104,7 @@ export function TicketsScreen() {
   let body;
   if (active.isPending && !active.data) body = <LoadingSkeleton variant="list" />;
   else if (active.isError && !active.data) {
-    const forbidden = (active.error as { status?: number }).status === 403;
+    const forbidden = (active.error as { status?: number }).status === 403 && !isLicenseError(active.error);
     body = forbidden ? (
       <EmptyState testID="tickets-forbidden" icon="shield-alert-outline" tone="warning" title={t('manager.tickets.forbidden')} />
     ) : (

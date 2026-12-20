@@ -35,6 +35,12 @@ const CODE_KEYS: Record<string, string> = {
   STAFF_TICKET: 'staffTicket',
 };
 
+/** A 403 that means "license expired", not "your role cannot do this". */
+export const isLicenseError = (err: unknown): boolean => {
+  const c = (err instanceof ApiError ? err : toApiError(err)).code;
+  return c === 'LICENSE_LOCKED' || c === 'LICENSE_READ_ONLY';
+};
+
 /**
  * Spanish (or current language) user-facing message for an error. Never exposes raw server text
  * or stack traces. `overrides` maps ApiError.code (e.g. 'BAR_CLOSED') to a screen-specific string.

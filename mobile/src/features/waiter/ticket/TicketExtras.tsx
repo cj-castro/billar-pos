@@ -137,8 +137,9 @@ export function TicketExtras({ ctl, ticket, offline, bill, repeat, cancel }: { c
     setBusy(true);
     try {
       const r = await action();
-      haptic.success();
-      toast.show({ tone: 'success', title: typeof okTitle === 'function' ? okTitle(r) : okTitle });
+      const screenMode = (r as { mode?: string } | null)?.mode === 'screen'; // nothing was printed: neutral, not a success
+      if (!screenMode) haptic.success();
+      toast.show({ tone: screenMode ? 'info' : 'success', title: typeof okTitle === 'function' ? okTitle(r) : okTitle });
       refresh();
       close();
     } catch (e) {

@@ -1,6 +1,9 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { useAuthStore } from '../../../state/authStore';
 import { useDraftStore } from '../draft/draftStore';
+import { StyleSheet } from 'react-native';
+import { colors } from '../../../theme/tokens';
+import { haptic } from '../../../utils/haptics';
 import { PIN_COOLDOWN_MS, resetPinGuard } from '../ticket/TicketExtras';
 import { TicketDetailScreen } from '../ticket/TicketDetailScreen';
 import { httpError, line, makeRouter, mockApi, online, renderScreen, resource, ticket } from '../testing/testkit';
@@ -150,6 +153,16 @@ describe('P1 ticket actions', () => {
     await fireEvent.press(await screen.findByTestId('ticket-print'));
     expect(await screen.findByText(/No se imprimió nada/)).toBeTruthy();
     expect(screen.queryByText('Pre-cuenta enviada a la impresora')).toBeNull();
+    expect(StyleSheet.flatten(screen.getByTestId('toast').props.style).backgroundColor).toBe(colors.infoTint); // neutral, not success
+  });
+
+  it('print pre-bill in screen mode gives no success haptic', async () => {
+    const spy = jest.spyOn(haptic, 'success');
+    api({ 'POST /tickets/t1/print': { data: { ok: true, mode: 'screen' } } });
+    await renderScreen(<TicketDetailScreen ticketId="t1" mode="waiter" />);
+    await fireEvent.press(await screen.findByTestId('ticket-print'));
+    await screen.findByText(/No se imprimió nada/);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it('print pre-bill 503 -> "Impresora no disponible"', async () => {

@@ -74,3 +74,10 @@ describe('timer correction', () => {
     expect(buildTimerEdit(s, '10:00', '99:00')).toEqual({ ok: false, error: 'end' });
   });
 });
+
+describe('STAFF tickets', () => {
+  it('are not force-closable (closed only from the POS); other manager actions stay', () => {
+    expect(managerActionFlags(tk({ ticket_type: 'STAFF' }), 'MANAGER')).toMatchObject({ forceClose: false, promotions: true, reprint: true });
+    expect(managerActionFlags(tk({ ticket_type: 'TABLE' }), 'MANAGER').forceClose).toBe(true);
+  });
+});
