@@ -95,6 +95,7 @@ export const mobileEs = {
   },
   errors: {
     title: 'Algo salió mal',
+    licenseTitle: 'Licencia del sistema',
     network: 'No hay conexión con el servidor. Revisa el Wi-Fi e inténtalo de nuevo.',
     timeout: 'El servidor tardó demasiado en responder. Inténtalo de nuevo.',
     unauthorized: 'Tu sesión expiró. Entra de nuevo.',
@@ -1043,6 +1044,7 @@ export const mobileEn: typeof mobileEs = {
   },
   errors: {
     title: 'Something went wrong',
+    licenseTitle: 'System license',
     network: 'Cannot reach the server. Check the Wi-Fi and try again.',
     timeout: 'The server took too long to respond. Try again.',
     unauthorized: 'Your session expired. Log in again.',

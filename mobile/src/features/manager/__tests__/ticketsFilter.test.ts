@@ -43,6 +43,13 @@ describe('finishedRows', () => {
   });
 });
 
+describe('staff rows', () => {
+  it('finishedRows flags STAFF tickets', () => {
+    expect(finishedRows([t({ id: 's', ticket_type: 'STAFF', resource_code: null })], 'CLOSED', NOW)[0].staff).toBe(true);
+    expect(finishedRows([t({ id: 'a' })], 'CLOSED', NOW)[0].staff).toBe(false);
+  });
+});
+
 describe('openRows', () => {
   const open = (id: string, at: string): OpenTicketRow => ({ id, resource_code: id.toUpperCase(), resource_status: 'IN_USE', customer_name: null, opened_at: at, item_count: 1, total_cents: 100 });
   it('bills filter keeps only requested bills; waiter comes from the opened_by map', () => {

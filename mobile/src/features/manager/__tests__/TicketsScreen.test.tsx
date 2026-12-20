@@ -31,5 +31,17 @@ describe('TicketsScreen 403 handling', () => {
     await renderWithProviders(<TicketsScreen />);
     expect(await screen.findByText(/La licencia del sistema venció/, {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByTestId('tickets-forbidden')).toBeNull();
+    expect(screen.getByText('Licencia del sistema')).toBeTruthy();
+    expect(screen.queryByText('Algo salió mal')).toBeNull();
+  });
+});
+
+describe('TicketsScreen staff label', () => {
+  it('an open STAFF ticket without a table shows the staff label, not Rápido', async () => {
+    (listOpenAll as jest.Mock).mockResolvedValue([{ id: 's1', resource_code: null, resource_status: null, customer_name: null, opened_at: '2026-11-05T20:00:00Z', item_count: 1, total_cents: 100 }]);
+    (listTickets as jest.Mock).mockResolvedValue([{ id: 's1', ticket_type: 'STAFF', opened_by: 'u-1' }]);
+    await renderWithProviders(<TicketsScreen />);
+    expect(await screen.findByText('Consumo de personal', {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText('Rápido')).toBeNull();
   });
 });

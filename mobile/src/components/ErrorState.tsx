@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { errorCode, errorKind, errorMessage, type ErrorKind } from '../utils/errorMessage';
+import { errorCode, errorKind, errorMessage, isLicenseError, type ErrorKind } from '../utils/errorMessage';
 import type { IconName } from '../theme/tokens';
 import { EmptyState } from './EmptyState';
 
@@ -37,7 +37,7 @@ export function ErrorState({ error, title, message, code, onRetry, testID = 'err
       testID={testID}
       icon={ICON[kind]}
       tone={kind === 'forbidden' ? 'warning' : 'danger'}
-      title={title ?? t('errors.title')}
+      title={title ?? (error !== undefined && isLicenseError(error) ? t('errors.licenseTitle') : t('errors.title'))}
       message={shownCode ? `${body}\n${t('errors.code', { code: shownCode })}` : body}
       action={onRetry ? { label: t('retry'), onPress: onRetry } : undefined}
     />

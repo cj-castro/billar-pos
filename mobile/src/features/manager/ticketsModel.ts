@@ -18,6 +18,8 @@ export interface TicketRow {
   bill: boolean;
   /** opened_by id when no name is known. */
   waiter: string | null;
+  /** STAFF ticket: labelled "Consumo de personal" instead of "Rápido". */
+  staff: boolean;
 }
 
 /** Filter + sort of the open-all list. billIds = tickets with "cuenta solicitada" (open-all does not carry the flag). */
@@ -26,7 +28,7 @@ export function filterTickets(rows: readonly OpenTicketRow[], billIds: ReadonlyS
   return list.sort((a, b) => (a.opened_at ?? '').localeCompare(b.opened_at ?? ''));
 }
 
-export function openRows(rows: readonly OpenTicketRow[], billIds: ReadonlySet<string>, waiters: ReadonlyMap<string, string>, filter: 'all' | 'bills'): TicketRow[] {
+export function openRows(rows: readonly OpenTicketRow[], billIds: ReadonlySet<string>, waiters: ReadonlyMap<string, string>, filter: 'all' | 'bills', staffIds: ReadonlySet<string> = new Set()): TicketRow[] {
   return filterTickets(rows, billIds, filter).map((r) => ({
     id: r.id,
     code: r.resource_code,
@@ -36,6 +38,7 @@ export function openRows(rows: readonly OpenTicketRow[], billIds: ReadonlySet<st
     itemCount: r.item_count,
     bill: billIds.has(r.id),
     waiter: waiters.get(r.id) ?? null,
+    staff: staffIds.has(r.id),
   }));
 }
 
@@ -56,6 +59,7 @@ export function finishedRows(tickets: readonly Ticket[], status: 'CLOSED' | 'CAN
       itemCount: null,
       bill: false,
       waiter: t.opened_by,
+      staff: t.ticket_type === 'STAFF',
     }));
 }
 
