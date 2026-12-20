@@ -1,0 +1,4 @@
+version: 1
+general: {domain: http://localhost:18080}
+secrets-management:
+    project-id: 3f4aa6e5-1aab-421b-bebb-a0500a2f3bcb
