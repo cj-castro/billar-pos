@@ -1,6 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import * as cash from '../../../../api/endpoints/cash';
-import * as earnings from '../../../../api/endpoints/earnings';
 import * as reports from '../../../../api/endpoints/reports';
 import * as safe from '../../../../api/endpoints/safe';
 import { useAuthStore } from '../../../../state/authStore';
@@ -13,7 +12,6 @@ jest.mock('expo-router', () => {
 });
 jest.mock('../../../../api/endpoints/cash');
 jest.mock('../../../../api/endpoints/reports');
-jest.mock('../../../../api/endpoints/earnings');
 jest.mock('../../../../api/endpoints/safe');
 jest.mock('../../../../utils/haptics', () => ({
   haptic: { selection: jest.fn(), light: jest.fn(), medium: jest.fn(), success: jest.fn(), warning: jest.fn(), error: jest.fn() },
@@ -39,8 +37,6 @@ beforeEach(() => {
   ]);
   m(reports.getPromotions).mockResolvedValue([]);
   m(cash.listCashSessions).mockResolvedValue([]);
-  m(earnings.getEarnings).mockResolvedValue({ ingresos_cents: 40000, cogs_cents: 10000, ganancia_cents: 30000, margen_pct: 75 });
-  m(earnings.getEarningsByCategory).mockResolvedValue({ rows: [] });
   m(safe.listSafe).mockResolvedValue([]);
   m(safe.createSafe).mockResolvedValue({});
 });
@@ -54,20 +50,17 @@ describe('ReportsScreen', () => {
     expect(await screen.findByTestId('tile-voids-total')).toBeTruthy();
     expect(within(screen.getByTestId('tile-voids-total')).getByText('$60.00')).toBeTruthy();
     expect(await screen.findByTestId('bar-Comida')).toBeTruthy();
-    expect(screen.getByTestId('card-earnings')).toBeTruthy();
     expect(screen.getByTestId('card-safe')).toBeTruthy();
     const arg = m(reports.getSales).mock.calls[0][0] as { from: string; to: string };
     expect(arg.from).toBe(arg.to);
     expect(arg.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('MANAGER does not get earnings / safe cards', async () => {
+  it('MANAGER does not get the safe card', async () => {
     useAuthStore.setState({ user: { id: 'm', username: 'm', name: 'M', role: 'MANAGER' } });
     await renderWithProviders(<ReportsScreen />);
     await net();
-    expect(screen.queryByTestId('card-earnings')).toBeNull();
     expect(screen.queryByTestId('card-safe')).toBeNull();
-    expect(earnings.getEarnings).not.toHaveBeenCalled();
   });
 
   it('WAITER is sent to /denied', async () => {

@@ -26,9 +26,9 @@ export function managerActionFlags(ticket: Ticket, role: string | null | undefin
   const open = ticket.status === 'OPEN';
   const closed = ticket.status === 'CLOSED';
   return {
-    forceClose: m && open,
+    forceClose: m && open && ticket.ticket_type !== 'STAFF', // staff tickets close from the POS (audit record)
     reopen: m && closed,
-    editPayment: m && closed,
+    editPayment: m && closed && ticket.can_edit_payment !== false,
     promotions: m && open,
     reprint: m,
     voidTimer: m && open && activeTimer(ticket) !== null,

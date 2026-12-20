@@ -71,8 +71,8 @@ export async function decidePromotion(ticketId: string, promotionId: string, dec
 }
 
 /** No PIN; the server checks `manager_id` is an active MANAGER/ADMIN. 503 when the print agent is down. */
-export async function reprintTicket(ticketId: string, managerId: string): Promise<{ ok: boolean; job_id?: string }> {
-  const { data } = await client.post<{ ok: boolean; job_id?: string }>(`/tickets/${ticketId}/reprint`, { manager_id: managerId });
+export async function reprintTicket(ticketId: string, managerId: string): Promise<{ ok: boolean; job_id?: string; mode?: string }> {
+  const { data } = await client.post<{ ok: boolean; job_id?: string; mode?: string }>(`/tickets/${ticketId}/reprint`, { manager_id: managerId });
   return data;
 }
 

@@ -14,6 +14,11 @@ describe('role / status gating (mirrors the server)', () => {
   it('CLOSED: reopen + edit payment, no force close / promotions / timer', () => {
     expect(managerActionFlags(tk({ status: 'CLOSED' }), 'ADMIN')).toMatchObject({ reopen: true, editPayment: true, forceClose: false, promotions: false, reprint: true });
   });
+  it('edit payment is hidden only when the server says can_edit_payment is false (undefined = older server = allowed)', () => {
+    expect(managerActionFlags(tk({ status: 'CLOSED', can_edit_payment: false }), 'MANAGER')).toMatchObject({ editPayment: false, reopen: true });
+    expect(managerActionFlags(tk({ status: 'CLOSED', can_edit_payment: true }), 'MANAGER').editPayment).toBe(true);
+    expect(managerActionFlags(tk({ status: 'CLOSED' }), 'MANAGER').editPayment).toBe(true);
+  });
   it('void timer needs a running timer; correct time needs any timer session on an OPEN ticket', () => {
     const running = tk({ timer_sessions: [{ id: 's', status: 'ACTIVE', start_time: '2026-11-05T20:00:00Z', end_time: null }] });
     const ended = tk({ timer_sessions: [{ id: 's', status: 'COMPLETED', start_time: '2026-11-05T20:00:00Z', end_time: '2026-11-05T21:00:00Z' }] });
@@ -67,5 +72,12 @@ describe('timer correction', () => {
   it('flags the bad field', () => {
     expect(buildTimerEdit(s, 'x', '')).toEqual({ ok: false, error: 'start' });
     expect(buildTimerEdit(s, '10:00', '99:00')).toEqual({ ok: false, error: 'end' });
+  });
+});
+
+describe('STAFF tickets', () => {
+  it('are not force-closable (closed only from the POS); other manager actions stay', () => {
+    expect(managerActionFlags(tk({ ticket_type: 'STAFF' }), 'MANAGER')).toMatchObject({ forceClose: false, promotions: true, reprint: true });
+    expect(managerActionFlags(tk({ ticket_type: 'TABLE' }), 'MANAGER').forceClose).toBe(true);
   });
 });

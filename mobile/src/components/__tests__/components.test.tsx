@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, userEvent } from '@testing-library/react-native';
 import { Text } from 'react-native';
+import { ApiError } from '../../api/client';
 import { AppButton } from '../AppButton';
+import { ErrorState } from '../ErrorState';
 import { connectionLevel } from '../connection';
 import { formatAge } from '../KdsAgeBadge';
 import { ModifierGroup } from '../ModifierGroup';
@@ -97,5 +99,17 @@ describe('connection helpers', () => {
     expect(formatAge(125)).toBe('2:05');
     expect(formatAge(3600 + 7 * 60)).toBe('1:07');
     expect(formatAge(-5)).toBe('0:00');
+  });
+});
+
+describe('ErrorState heading', () => {
+  it('license errors get the license heading, other errors keep the generic one', async () => {
+    await renderWithProviders(<ErrorState error={new ApiError({ status: 403, code: 'LICENSE_LOCKED', message: 'x' })} />);
+    expect(screen.getByText('Licencia del sistema')).toBeTruthy();
+    expect(screen.queryByText('Algo salió mal')).toBeNull();
+  });
+  it('a plain 500 keeps the generic heading', async () => {
+    await renderWithProviders(<ErrorState error={new ApiError({ status: 500, code: 'HTTP_500', message: 'x' })} />);
+    expect(screen.getByText('Algo salió mal')).toBeTruthy();
   });
 });

@@ -15,12 +15,12 @@ import { useToast } from '../../../components/Toast';
 import { useAuthStore } from '../../../state/authStore';
 import { colors, radii, spacing } from '../../../theme/tokens';
 import { errorMessage } from '../../../utils/errorMessage';
-import { CategoryCard, EarningsCard, PeakCard, PoolCard, PromosCard, SafeCard, SalesCard, SessionsCard, StaffCard, VoidsCard } from './cards';
+import { CategoryCard, PeakCard, PoolCard, PromosCard, SafeCard, SalesCard, SessionsCard, StaffCard, VoidsCard } from './cards';
 import { isValidYmd, mexicoToday, rangeFor, type DateRange, type Preset } from './dateRange';
 
 const PRESETS: Preset[] = ['today', 'yesterday', 'week', 'month', 'range'];
 
-/** SCR-A-02 Reportes. ADMIN sees everything; MANAGER the sales/ops cards (server allows them), without earnings/safe. */
+/** SCR-A-02 Reportes. ADMIN sees everything; MANAGER the sales/ops cards (server allows them), without safe. */
 export function ReportsScreen() {
   const role = useAuthStore((s) => s.user?.role);
   if (role !== 'ADMIN' && role !== 'MANAGER') return <Redirect href="/denied" />;
@@ -97,7 +97,6 @@ function ReportsContent({ admin }: { admin: boolean }) {
         <PeakCard r={r} />
         <VoidsCard r={r} />
         <PromosCard r={r} />
-        {admin && <EarningsCard r={r} />}
         {admin && <SafeCard r={r} />}
         <SessionsCard />
         <AppButton testID="export-csv" label={t('reports.exportCsv')} icon="share-variant-outline" variant="secondary" fullWidth loading={exporting} onPress={() => void exportCsv()} />

@@ -6,6 +6,7 @@ import { listOpenAll, listPendingPayment } from '../../api/endpoints/managerTick
 import { getCounts, getQueue } from '../../api/endpoints/queue';
 import { qk, qkm } from '../../api/queryKeys';
 
+import { isLicenseError } from '../../utils/errorMessage';
 import { useNow } from '../../utils/useNow';
 import { MANAGER_POLL_MS, mk } from './keys';
 import { mexicoDay } from './mexDate';
@@ -62,6 +63,6 @@ export function useOverview() {
     firstError: queries.find((q) => q.isError)?.error,
     refreshing: queries.some((q) => q.isRefetching),
     refetch,
-    forbidden: openAll.isError && (openAll.error as { status?: number } | null)?.status === 403,
+    forbidden: openAll.isError && (openAll.error as { status?: number } | null)?.status === 403 && !isLicenseError(openAll.error),
   };
 }

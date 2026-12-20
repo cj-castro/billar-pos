@@ -17,6 +17,7 @@ import { ScreenHeader } from '../../components/ScreenHeader';
 import { ScreenScaffold } from '../../components/ScreenScaffold';
 import { StatusChip } from '../../components/StatusChip';
 import { colors, radii, spacing } from '../../theme/tokens';
+import { isLicenseError } from '../../utils/errorMessage';
 import { formatMXN } from '../../utils/money';
 import { useNow } from '../../utils/useNow';
 import { MANAGER_POLL_MS, mk } from './keys';
@@ -33,7 +34,7 @@ export function ageLabel(iso: string | null, now: number): string {
 
 function Row({ row, now, onPress }: { row: TicketRow; now: number; onPress: () => void }) {
   const { t } = useTranslation('mobile');
-  const code = row.code ?? t('mgr.tickets.express');
+  const code = row.staff ? t('waiter.ticket.staff') : row.code ?? t('mgr.tickets.express');
   const age = ageLabel(row.at, now);
   const waiter = shortId(row.waiter);
   return (
@@ -95,7 +96,7 @@ export function TicketsScreen() {
   const rows = useMemo(() => {
     if (finished) return finishedRows(done.data ?? [], filter === 'cancelled' ? 'CANCELLED' : 'CLOSED', now);
     const waiters = new Map((openFull.data ?? []).map((x) => [x.id, x.opened_by]));
-    return openRows(open.data ?? [], new Set((pending.data ?? []).map((p) => p.id)), waiters, filter === 'bills' ? 'bills' : 'all');
+    return openRows(open.data ?? [], new Set((pending.data ?? []).map((p) => p.id)), waiters, filter === 'bills' ? 'bills' : 'all', new Set((openFull.data ?? []).filter((x) => x.ticket_type === 'STAFF').map((x) => x.id)));
   }, [finished, filter, done.data, open.data, pending.data, openFull.data, now]);
 
   const emptyTitle = { all: t('manager.tickets.empty'), bills: t('manager.tickets.emptyBills'), closed: t('mgr.tickets.emptyClosed'), cancelled: t('mgr.tickets.emptyCancelled') }[filter];
@@ -103,7 +104,7 @@ export function TicketsScreen() {
   let body;
   if (active.isPending && !active.data) body = <LoadingSkeleton variant="list" />;
   else if (active.isError && !active.data) {
-    const forbidden = (active.error as { status?: number }).status === 403;
+    const forbidden = (active.error as { status?: number }).status === 403 && !isLicenseError(active.error);
     body = forbidden ? (
       <EmptyState testID="tickets-forbidden" icon="shield-alert-outline" tone="warning" title={t('manager.tickets.forbidden')} />
     ) : (

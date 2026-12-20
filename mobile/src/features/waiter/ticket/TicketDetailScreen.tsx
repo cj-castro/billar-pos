@@ -203,7 +203,14 @@ export function TicketDetailScreen({ ticketId, mode }: TicketDetailScreenProps) 
   const payable = activeLines(ticket).length > 0 || hasTimerSessions(ticket);
   const payHelper = !open ? undefined : offline ? t('waiter.ticket.offlinePay') : !payable ? t('waiter.ticket.emptyPay') : undefined;
 
-  const footer = open ? (
+  const staff = ticket.ticket_type === 'STAFF'; // closed only from the POS
+  const footer = open && staff ? (
+    <View testID="ticket-staff-note" style={styles.staffNote}>
+      <AppText variant="label" color={colors.textSecondary} style={{ textAlign: 'center' }}>
+        {t('pay.staffTicket')}
+      </AppText>
+    </View>
+  ) : open ? (
     <BottomActionBar
       testID="ticket-actions"
       helper={payHelper}
@@ -226,7 +233,7 @@ export function TicketDetailScreen({ ticketId, mode }: TicketDetailScreenProps) 
   const cancelRow: ActionRow | null = canCancelTable(ticket)
     ? { icon: 'close-circle-outline', label: t('waiter.ticket.cancelTicket'), danger: true, disabled: offline, onPress: () => setDialog('cancel'), testID: 'ticket-cancel' }
     : null;
-  const title = ticket.ticket_type === 'EXPRESS' ? t('waiter.ticket.express', { id: String(ticket.id).slice(-4).toUpperCase() }) : isPool ? t('waiter.ticket.pool', { code }) : t('waiter.ticket.table', { code });
+  const title = ticket.ticket_type === 'STAFF' ? t('waiter.ticket.staff') : ticket.ticket_type === 'EXPRESS' ? t('waiter.ticket.express', { id: String(ticket.id).slice(-4).toUpperCase() }) : isPool ? t('waiter.ticket.pool', { code }) : t('waiter.ticket.table', { code });
 
   return frame(
     <>
@@ -305,7 +312,7 @@ export function TicketDetailScreen({ ticketId, mode }: TicketDetailScreenProps) 
 
         <TicketTotals ticket={ticket} running={live !== null} />
 
-        {open && <TicketExtras ctl={extras} ticket={ticket} offline={offline} bill={billRow} repeat={repeatRow} cancel={cancelRow} />}
+        {open && <TicketExtras ctl={extras} ticket={ticket} offline={offline} bill={staff ? null : billRow} repeat={repeatRow} cancel={cancelRow} />}
 
         {/* MANAGER/ADMIN only (the component gates by role itself) */}
         <ManagerActions ticket={ticket} offline={offline} onGone={goBack} />
@@ -376,6 +383,7 @@ const styles = StyleSheet.create({
     borderColor: colors.warning,
     backgroundColor: colors.warningTint,
   },
+  staffNote: { padding: spacing.s4, backgroundColor: colors.surface },
   closedBanner: { flexDirection: 'row', gap: spacing.s3, padding: spacing.s3, borderRadius: radii.md, backgroundColor: colors.warningTint },
   empty: { minHeight: 220 },
   lines: { gap: spacing.s2 },

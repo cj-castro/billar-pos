@@ -39,6 +39,21 @@ describe('errorMessage', () => {
     expect(errorMessage(http(403, 'OTHER'), { BAR_CLOSED: 'x' })).toBe('No tienes permiso para eso.');
   });
 
+  it.each([
+    [403, 'LICENSE_LOCKED', 'La licencia del sistema venció y el POS está bloqueado. Avisa al dueño. No es problema del teléfono ni de tu usuario.'],
+    [403, 'LICENSE_READ_ONLY', 'La licencia del sistema venció y el POS está en modo solo lectura: no se pueden abrir tickets ni caja. Avisa al dueño.'],
+    [403, 'OWNER_ONLY_CLOSED_SESSION', 'Solo el dueño puede cambiar pagos de una caja ya cerrada.'],
+    [409, 'STAFF_TICKET', 'El consumo del personal se cierra desde el POS.'],
+  ])('maps server code %s %s to a specific message', (status, code, text) => {
+    expect(errorMessage(http(status, code))).toBe(text);
+  });
+
+  it('specific code messages follow the language and still yield to overrides', async () => {
+    await i18n.changeLanguage('en');
+    expect(errorMessage(http(403, 'OWNER_ONLY_CLOSED_SESSION'))).toBe('Only the owner can change payments of a closed register.');
+    expect(errorMessage(http(403, 'LICENSE_LOCKED'), { LICENSE_LOCKED: 'x' })).toBe('x');
+  });
+
   it('follows the current language', async () => {
     await i18n.changeLanguage('en');
     expect(errorMessage(http(403))).toBe('You do not have permission for that.');

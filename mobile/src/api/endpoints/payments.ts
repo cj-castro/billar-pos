@@ -17,7 +17,7 @@ export async function closeTicket(ticketId: string, body: CloseBody, idempotency
 }
 
 /** Final receipt print (best-effort). 503 when the print agent is down. */
-export async function printReceipt(ticketId: string): Promise<{ ok: boolean; job_id?: string }> {
-  const { data } = await client.post<{ ok: boolean; job_id?: string }>(`/tickets/${ticketId}/print`, {}, { params: { unpaid: false } });
+export async function printReceipt(ticketId: string): Promise<{ ok: boolean; job_id?: string; mode?: string }> {
+  const { data } = await client.post<{ ok: boolean; job_id?: string; mode?: string }>(`/tickets/${ticketId}/print`, {}, { params: { unpaid: false } });
   return data;
 }

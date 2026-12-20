@@ -46,6 +46,25 @@ describe('PayScreen', () => {
     expect((await screen.findByTestId('pay-change-due')).props.children).toBe('$5.00');
   });
 
+  it('STAFF ticket: payment is not offered', async () => {
+    mockApi({ 'GET /tickets/t1': { data: ticket({ ticket_type: 'STAFF', total_cents: 14500 }) } });
+    await renderScreen(<PayScreen ticketId="t1" />);
+    expect(await screen.findByTestId('pay-staff')).toBeTruthy();
+    expect(screen.getByText('El consumo del personal se cierra desde el POS.')).toBeTruthy();
+    expect(screen.queryByTestId('pay-submit')).toBeNull();
+  });
+
+  it('receipt print in screen mode says nothing was printed', async () => {
+    mockApi({ 'GET /tickets/t1': { data: t0() }, 'POST /tickets/t1/close': { data: { ...closed(), change_due: 0 } }, 'POST /tickets/t1/print': { data: { ok: true, mode: 'screen' } } });
+    await renderScreen(<PayScreen ticketId="t1" />);
+    await fireEvent.press(await screen.findByTestId('pay-exact'));
+    await fireEvent.press(screen.getByTestId('pay-submit'));
+    await fireEvent.press(screen.getByTestId('pay-dialog-confirm'));
+    await fireEvent.press(await screen.findByTestId('pay-print'));
+    expect(await screen.findByText(/No se imprimió nada/)).toBeTruthy();
+    expect(screen.queryByText('Recibo enviado a la impresora')).toBeNull();
+  });
+
   it('INSUFFICIENT_PAYMENT: refetches, shows the server total and resets the tendered amount', async () => {
     mockApi({ 'GET /tickets/t1': { data: t0() }, 'POST /tickets/t1/close': httpError(422, 'INSUFFICIENT_PAYMENT') as never });
     await renderScreen(<PayScreen ticketId="t1" />);

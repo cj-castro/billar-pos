@@ -3,7 +3,6 @@ import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { getCashSessionSummary, listCashSessions } from '../../../api/endpoints/cash';
-import { getEarnings, getEarningsByCategory } from '../../../api/endpoints/earnings';
 import {
   getPayments,
   getPeakHours,
@@ -227,36 +226,6 @@ export function PromosCard({ r }: { r: DateParams }) {
           rows.map((p) => <Line key={p.promotion_id} left={p.promotion_name} sub={t('reports.uses', { n: p.applications })} right={`-${formatMXN(p.discount_cents)}`} />)
         }
       </Body>
-    </Card>
-  );
-}
-
-export function EarningsCard({ r }: { r: DateParams }) {
-  const { t } = useTranslation('mobile');
-  const q = useRep('earnings', getEarnings, r);
-  const cat = useRep('earnings-cat', getEarningsByCategory, r);
-  return (
-    <Card title={t('reports.cards.earnings')} testID="card-earnings">
-      <Body q={q}>
-        {(e) => (
-          <>
-            <View style={styles.tiles}>
-              <StatTile label={t('reports.income')} value={formatMXN(e.ingresos_cents)} />
-              <StatTile label={t('reports.cost')} value={formatMXN(e.cogs_cents)} />
-            </View>
-            <View style={styles.tiles}>
-              <StatTile testID="tile-profit" label={t('reports.profit')} value={formatMXN(e.ganancia_cents)} />
-              <StatTile label={t('reports.margin')} value={e.margen_pct == null ? null : `${e.margen_pct}%`} />
-            </View>
-            {!!e.items_sin_costo_count && (
-              <AppText variant="caption" color={colors.warning}>
-                {t('reports.noCost', { n: e.items_sin_costo_count })}
-              </AppText>
-            )}
-          </>
-        )}
-      </Body>
-      {cat.data?.rows?.map((c) => <Line key={c.category} left={c.category} sub={`${t('reports.income')} ${formatMXN(c.ingresos_cents)}`} right={formatMXN(c.ganancia_cents)} />)}
     </Card>
   );
 }
