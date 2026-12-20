@@ -188,7 +188,7 @@ export function ManagerActions({ ticket, offline, onGone }: { ticket: Ticket; of
         cancelLabel={t('cancel')}
         loading={busy}
         onCancel={close}
-        onConfirm={() => void run(() => reprintTicket(ticket.id, user.id), t('mgr.actions.reprintOk'))}
+        onConfirm={() => void run(() => reprintTicket(ticket.id, user.id), (r) => ((r as { mode?: string }).mode === 'screen' ? t('pay.printScreenMode') : t('mgr.actions.reprintOk')))}
         testID="reprint-dialog"
       />
       <ConfirmDialog

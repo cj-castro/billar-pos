@@ -133,12 +133,12 @@ export function TicketExtras({ ctl, ticket, offline, bill, repeat, cancel }: { c
     }
   };
 
-  const simple = async (action: () => Promise<unknown>, okTitle: string, overrides?: Record<string, string>) => {
+  const simple = async (action: () => Promise<unknown>, okTitle: string | ((r: unknown) => string), overrides?: Record<string, string>) => {
     setBusy(true);
     try {
-      await action();
+      const r = await action();
       haptic.success();
-      toast.show({ tone: 'success', title: okTitle });
+      toast.show({ tone: 'success', title: typeof okTitle === 'function' ? okTitle(r) : okTitle });
       refresh();
       close();
     } catch (e) {
@@ -165,7 +165,7 @@ export function TicketExtras({ ctl, ticket, offline, bill, repeat, cancel }: { c
         title={t('waiter.ticket.actions')}
         rows={[
           bill,
-          { icon: 'printer-outline', label: t('waiter.ticket.print'), disabled: offline || busy, onPress: () => void simple(() => printPreBill(ticketId), t('waiter.ticket.printOk'), { HTTP_503: t('waiter.ticket.printDown'), HTTP_500: t('waiter.ticket.printDown') }), testID: 'ticket-print' },
+          { icon: 'printer-outline', label: t('waiter.ticket.print'), disabled: offline || busy, onPress: () => void simple(() => printPreBill(ticketId), (r) => ((r as { mode?: string }).mode === 'screen' ? t('pay.printScreenMode') : t('waiter.ticket.printOk')), { HTTP_503: t('waiter.ticket.printDown'), HTTP_500: t('waiter.ticket.printDown') }), testID: 'ticket-print' },
           { icon: 'account-edit-outline', label: t('waiter.ticket.editName'), disabled: offline, onPress: () => { setName(ticket.customer_name ?? ''); setFlow({ kind: 'name' }); }, testID: 'ticket-edit-name' },
           !!ticket.resource_id && { icon: 'swap-horizontal', label: t('waiter.ticket.transfer'), disabled: offline, onPress: () => setFlow({ kind: 'transfer' }), testID: 'ticket-transfer' },
           manager && { icon: 'percent-outline', label: t('waiter.ticket.discountAction'), disabled: offline, onPress: () => setFlow({ kind: 'discount', pct: ticket.manual_discount_pct ?? 0 }), testID: 'ticket-discount-btn' },

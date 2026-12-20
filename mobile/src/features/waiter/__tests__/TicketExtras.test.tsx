@@ -144,6 +144,14 @@ describe('P1 ticket actions', () => {
     expect(await screen.findByText('Pre-cuenta enviada a la impresora')).toBeTruthy();
   });
 
+  it('print pre-bill in screen mode says nothing was printed', async () => {
+    api({ 'POST /tickets/t1/print': { data: { ok: true, mode: 'screen' } } });
+    await renderScreen(<TicketDetailScreen ticketId="t1" mode="waiter" />);
+    await fireEvent.press(await screen.findByTestId('ticket-print'));
+    expect(await screen.findByText(/No se imprimió nada/)).toBeTruthy();
+    expect(screen.queryByText('Pre-cuenta enviada a la impresora')).toBeNull();
+  });
+
   it('print pre-bill 503 -> "Impresora no disponible"', async () => {
     api({ 'POST /tickets/t1/print': { status: 503, data: { ok: false, error: 'Print agent not running. Start it on the Windows host.' } } });
     await renderScreen(<TicketDetailScreen ticketId="t1" mode="waiter" />);

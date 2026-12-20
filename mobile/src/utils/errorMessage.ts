@@ -27,6 +27,14 @@ export function errorKind(err: unknown): ErrorKind {
   }
 }
 
+/** Server error codes with a specific message (errors.<key>); a screen's `overrides` still win. */
+const CODE_KEYS: Record<string, string> = {
+  LICENSE_LOCKED: 'licenseLocked',
+  LICENSE_READ_ONLY: 'licenseReadOnly',
+  OWNER_ONLY_CLOSED_SESSION: 'ownerOnlyClosedSession',
+  STAFF_TICKET: 'staffTicket',
+};
+
 /**
  * Spanish (or current language) user-facing message for an error. Never exposes raw server text
  * or stack traces. `overrides` maps ApiError.code (e.g. 'BAR_CLOSED') to a screen-specific string.
@@ -35,6 +43,7 @@ export function errorMessage(err: unknown, overrides?: Record<string, string>): 
   const e = err instanceof ApiError ? err : toApiError(err);
   const override = overrides?.[e.code];
   if (override) return override;
+  if (CODE_KEYS[e.code]) return i18n.t(`mobile:errors.${CODE_KEYS[e.code]}`);
   const kind = errorKind(e);
   return i18n.t(`mobile:errors.${kind}`, { code: e.status ?? e.code });
 }

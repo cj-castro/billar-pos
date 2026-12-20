@@ -108,6 +108,22 @@ describe('ManagerActions flows', () => {
     expect(api.of('POST', /reprint/)[0].data).toEqual({ manager_id: 'u1' });
   });
 
+  it('reprint in screen mode says nothing was printed', async () => {
+    as('MANAGER');
+    mockApi({ 'POST /tickets/t1/reprint': { data: { ok: true, mode: 'screen' } } });
+    await show(tk());
+    await press('mgr-reprint');
+    await press('reprint-dialog-confirm');
+    expect(await screen.findByText(/No se imprimió nada/)).toBeTruthy();
+    expect(screen.queryByText('Enviado a la impresora')).toBeNull();
+  });
+
+  it('edit payment is not offered when the server says the owner only can edit it', async () => {
+    as('MANAGER');
+    await show(tk({ status: 'CLOSED', can_edit_payment: false }));
+    expect(screen.queryByTestId('mgr-edit-payment')).toBeNull();
+  });
+
   it('void timer: confirm, then reports that the ticket became Rapido', async () => {
     as('MANAGER');
     const api = mockApi({ 'POST /tickets/t1/void-timer': { data: { ok: true, ticket_closed: false } } });

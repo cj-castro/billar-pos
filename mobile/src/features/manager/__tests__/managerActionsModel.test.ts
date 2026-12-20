@@ -14,6 +14,11 @@ describe('role / status gating (mirrors the server)', () => {
   it('CLOSED: reopen + edit payment, no force close / promotions / timer', () => {
     expect(managerActionFlags(tk({ status: 'CLOSED' }), 'ADMIN')).toMatchObject({ reopen: true, editPayment: true, forceClose: false, promotions: false, reprint: true });
   });
+  it('edit payment is hidden only when the server says can_edit_payment is false (undefined = older server = allowed)', () => {
+    expect(managerActionFlags(tk({ status: 'CLOSED', can_edit_payment: false }), 'MANAGER')).toMatchObject({ editPayment: false, reopen: true });
+    expect(managerActionFlags(tk({ status: 'CLOSED', can_edit_payment: true }), 'MANAGER').editPayment).toBe(true);
+    expect(managerActionFlags(tk({ status: 'CLOSED' }), 'MANAGER').editPayment).toBe(true);
+  });
   it('void timer needs a running timer; correct time needs any timer session on an OPEN ticket', () => {
     const running = tk({ timer_sessions: [{ id: 's', status: 'ACTIVE', start_time: '2026-11-05T20:00:00Z', end_time: null }] });
     const ended = tk({ timer_sessions: [{ id: 's', status: 'COMPLETED', start_time: '2026-11-05T20:00:00Z', end_time: '2026-11-05T21:00:00Z' }] });

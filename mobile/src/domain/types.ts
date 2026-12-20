@@ -43,7 +43,7 @@ export interface Resource {
 }
 
 export type TicketStatus = 'OPEN' | 'CLOSED' | 'CANCELLED';
-export type TicketType = 'TABLE' | 'EXPRESS' | 'DELIVERY';
+export type TicketType = 'TABLE' | 'EXPRESS' | 'DELIVERY' | 'STAFF';
 export type LineItemStatus = 'STAGED' | 'SENT' | 'IN_PROGRESS' | 'READY' | 'SERVED' | 'VOIDED';
 export type RoutingDest = 'KITCHEN' | 'BAR';
 
@@ -101,6 +101,8 @@ export interface Ticket {
   notes: string | null;
   customer_name: string | null;
   waiting_list_entry?: unknown;
+  /** Detail only. false = only the owner may edit the payment (closed register); undefined on older servers = allowed. */
+  can_edit_payment?: boolean;
   /** Only present on detail (`GET /tickets/:id`). */
   line_items?: TicketLineItem[];
   applied_promotions?: unknown[];

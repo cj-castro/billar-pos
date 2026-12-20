@@ -28,7 +28,7 @@ export function managerActionFlags(ticket: Ticket, role: string | null | undefin
   return {
     forceClose: m && open,
     reopen: m && closed,
-    editPayment: m && closed,
+    editPayment: m && closed && ticket.can_edit_payment !== false,
     promotions: m && open,
     reprint: m,
     voidTimer: m && open && activeTimer(ticket) !== null,

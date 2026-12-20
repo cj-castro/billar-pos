@@ -226,7 +226,7 @@ export function TicketDetailScreen({ ticketId, mode }: TicketDetailScreenProps) 
   const cancelRow: ActionRow | null = canCancelTable(ticket)
     ? { icon: 'close-circle-outline', label: t('waiter.ticket.cancelTicket'), danger: true, disabled: offline, onPress: () => setDialog('cancel'), testID: 'ticket-cancel' }
     : null;
-  const title = ticket.ticket_type === 'EXPRESS' ? t('waiter.ticket.express', { id: String(ticket.id).slice(-4).toUpperCase() }) : isPool ? t('waiter.ticket.pool', { code }) : t('waiter.ticket.table', { code });
+  const title = ticket.ticket_type === 'STAFF' ? t('waiter.ticket.staff') : ticket.ticket_type === 'EXPRESS' ? t('waiter.ticket.express', { id: String(ticket.id).slice(-4).toUpperCase() }) : isPool ? t('waiter.ticket.pool', { code }) : t('waiter.ticket.table', { code });
 
   return frame(
     <>

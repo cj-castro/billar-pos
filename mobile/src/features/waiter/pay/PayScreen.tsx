@@ -162,7 +162,7 @@ export function PayScreen({ ticketId }: { ticketId: string }) {
   const print = useMutation({
     retry: 0,
     mutationFn: () => printReceipt(ticketId),
-    onSuccess: () => toast.show({ tone: 'success', title: t('pay.printOk') }),
+    onSuccess: (r) => toast.show(r.mode === 'screen' ? { tone: 'info', title: t('pay.printScreenMode') } : { tone: 'success', title: t('pay.printOk') }),
     onError: () => toast.show({ tone: 'error', title: t('pay.printFail') }),
   });
 
@@ -198,6 +198,9 @@ export function PayScreen({ ticketId }: { ticketId: string }) {
       </View>,
     );
   }
+
+  if (ticket.ticket_type === 'STAFF')
+    return frame(<EmptyState icon="lock-outline" title={t('pay.staffTicket')} action={{ label: t('pay.backToFloor'), onPress: goFloor }} testID="pay-staff" />);
 
   if (ticket.status !== 'OPEN')
     return frame(<EmptyState icon="lock-outline" title={t('pay.notOpen')} action={{ label: t('pay.backToFloor'), onPress: goFloor }} testID="pay-not-open" />);
