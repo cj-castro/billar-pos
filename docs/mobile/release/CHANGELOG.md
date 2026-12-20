@@ -1,6 +1,9 @@
 # Bola 8 Staff - changelog
 Newest first. The top `## ` section is used as release notes by `scripts/mobile/publish-release.ps1`, so write it in Spanish for staff.
 
+## 1.2.0 (6)
+Mensajes claros en tickets: licencia, pagos solo del dueño y tickets de personal. Etiqueta de personal en la lista de tickets.
+
 ## 1.2.0 (5)
 Actualizador autenticado para el repositorio privado de versiones (token incluido al compilar).
 
