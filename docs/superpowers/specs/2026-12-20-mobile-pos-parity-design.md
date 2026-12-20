@@ -2,8 +2,9 @@
 
 Status: draft for CJ's review, 2026-12-20. Mobile only (`mobile/`); no backend behaviour change.
 Six parts. Each ships as its own pull request (Part 2 as three, 2a / 2b / 2c), in the order in
-"Build order". Parts 1, 2, 5 and 6b touch high-risk areas (stock reversal, cash close, payments,
-receipts), so each of those PRs calls it out for human review (see `CLAUDE.md`).
+"Build order". Parts 1, 2, 3, 4, 5 and 6b touch high-risk areas (stock reversal, cash close, ticket open and
+items, payments, receipts) and 6d edits CI, so each of those PRs calls it out for human review
+(see `CLAUDE.md`).
 
 ## Why
 
@@ -59,7 +60,7 @@ version number. This spec covers everything else.
 - Checks before every PR: `cd mobile && npm ci && npx tsc --noEmit && npm test -- --ci`
   (`CLAUDE.md`), plus `npm run lint`. Contract tests are run by the builder by hand and the PR
   says so.
-- High-risk areas (Parts 1, 2, 5, 6b): the PR description names them. No existing test is
+- High-risk areas (Parts 1, 2, 3, 4, 5, 6b, and the CI edit in 6d): the PR description names them. No existing test is
   weakened to make a change pass.
 - The public-repo rule applies to tests and fixtures: round example numbers only.
 - Conflict to avoid: `fix/mobile-sync-quick-fixes` changes the print message, the STAFF ticket
@@ -168,7 +169,8 @@ decrease; the discount at 0% asks no reason and sends none. The existing void / 
 that expect `reason: 'mobile'` are updated to the new flow (the behaviour changed on purpose);
 none is weakened.
 Contract (`waiter.contract.test.ts` or a new `stock.contract.test.ts`; use a seeded dish that has
-recipe lines, and read stock through `GET /inventory/...` as `manager`): void a sent line with
+recipe lines, and read stock through `GET /inventory` (`stock_quantity` per item) and
+`GET /inventory/:id/movements` as `manager`): void a sent line with
 `RETURNED` and read the ingredient's stock before and after (back to the start); void with
 `WASTED` (stock stays down, the line's sale cost row is gone, a waste movement exists); void
 without `disposition` equals `WASTED`; quantity 3 to 2 with `RETURNED` restores one unit's
@@ -236,6 +238,11 @@ Target:
   closed-summary card shows them as today.
 - Cash card: hide the "ventas efectivo / tarjeta" lines and the closed card's "ventas" line when
   `ventas_ocultas === true` (a manager never receives them; today they render "—").
+- Same field is read elsewhere: the overview tiles (`overviewModel.ts`, `money()`) read
+  `total_sales_cents`, `cash_sales_cents` and `card_sales_cents` with no guard, so for a manager
+  they are `undefined`, not 0; hide those tiles when `ventas_ocultas`. The cash card's
+  `line-expected` (`CashScreen.tsx`, non-count mode) formats `expected_cash_cents` unguarded;
+  hide it when the field is absent.
 - A summary without `conteo_ciego` (older server) is treated as blind (hide, never show 0).
 - Count mode already shows no expected cash before the close, for managers and owner alike.
   That stays (Calls made).
@@ -313,12 +320,14 @@ After the close, the closed-summary card also shows tips paid and what stays pen
 existing envelope card. The print hint says the tip slip and the envelope slips are printed from
 the POS.
 
-Pending tips on the cash card (open register): a line "Propinas pendientes: <amount>"
+Pending tips on the cash card: source is `GET /cash/tip-debt` (manager or owner; `balance_cents`
+and the area split). A line "Propinas pendientes: <amount>"
 (`tips_pending_in_cents`, shown to managers and the owner; neither is a blind field) with the
 area split from `tip_debt` (`floor_cents`, `bar_cents`, `kitchen_cents`). Paying pending tips is
 **owner only** on the server (`POST /cash/tip-debt/payments` is `403 FORBIDDEN` for a manager),
 so the button "Pagar propinas pendientes" appears only when the user's role is `ADMIN`: amount,
-source ("De la caja de hoy" only while a register is open, or "De fuera"), required note
+source ("De la caja de hoy" only while a register is open, or "De fuera"; the button also shows with
+the register closed, as the web panel does), required note
 (1 to 500 characters), a manager PIN; body `{amount_cents, note, pin, source: 'DRAWER' |
 'OUTSIDE'}`. Errors: `401 INVALID_PIN`, `422 VALIDATION` (`field` `amount_cents`, `note` or
 `source`; amount must be between 1 cent and the balance), `422 NO_OPEN_SESSION` (source
@@ -330,11 +339,13 @@ but every piece left bigger than what is owed: `tipsNoChange`; a few centavos be
 smallest coin: `tipsCentavos`, no debt), `pickPieces` ties (coins stay for the fund, big bills
 go to tips), `suggestLeft` when the count is below the fund (leaves everything),
 `canCloseCounted` with `shouldStay` (no note when the drawer holds less than the fund and
-everything stays). `CashScreen.test.tsx`: the five steps in order; the request body has
+everything stays). `CashScreen.test.tsx`: the six steps in order; the request body has
 `tips_paid_cents` and the after-tips `count`; tips changed between steps blocks the send; the
 zero-with-tips dialog; the three server errors; the owner-only pay button.
-Contract (new `cash.contract.test.ts`, which sets `cash.count_by_denomination` on as `admin` via
-`PUT /settings/cash.count_by_denomination`, closes and reopens the register itself, and leaves
+Contract (new `manager/__contract__/cash.contract.test.ts`, which sets `cash.count_by_denomination` on as
+`admin` via `PUT /settings/cash.count_by_denomination` with body `{value: 'on'}` ('off' to
+restore; the server can refuse 'on', see `OwnerLimits.tsx`), needs no open tickets (`POST
+/cash/close` is `409 OPEN_TICKETS` otherwise: force-close leftovers first or run it alone), closes and reopens the register itself, and leaves
 the flag and an open register as it found them so the other suites keep working; it closes a
 ticket paid by card with a tip first so tips are due, and asserts differences, because the pending
 tips ledger is shared and survives between runs): a close with
@@ -409,6 +420,11 @@ In `deriveCard`, the resource's own status decides, like the web:
    (`FloorModel.pendingBills`), the manager's "Cuenta pedida" tickets filter, and the pay screen.
 6. An unsent draft stays attached to its ticket id; the floor's "unsent" bar already resolves
    the table code from the pending ticket when the table moved on.
+
+The manager floor (`features/manager/floorModel.ts`, `floorTiles`) is a separate copy of this
+rule: it also lets any pending ticket on the resource win (`BILL_REQUESTED`). It gets the same
+order (resource status first, then the pool-table check). The phone does not call
+`clear-payment-request` today, so its `409 RESOURCE_OCCUPIED` needs no new row.
 
 The pending list is refreshed by the existing `floor:update` realtime invalidation.
 
@@ -493,7 +509,9 @@ sent (the phone's "add"), per line:
    ids the customer has not agreed to, the line goes back to `FAILED` and asks only about the new
    ones; the resend then carries agreed plus new.
 5. `409 SERVE_WITHOUT_STALE` (something was restocked): clear `serveWithout`, resend the plain
-   line once with the same key; if that is refused again, ask again from scratch. A second stale
+   line once with the same key, keeping the agreed ids in memory. If that gets a new `422` offer
+   that is a subset of the agreed ids, resend silently with the offer's ids (step 4); only ids the
+   customer has not agreed to are asked about. A second stale
    answer marks the line `FAILED` / `UNKNOWN` with the server message.
 6. A `422 OUT_OF_STOCK` **without** `can_serve_without` is "Agotado" as today (a required
    ingredient is short): no question.
@@ -528,10 +546,14 @@ SERVE_WITHOUT_STALE` retries plain once; a refusal with no offer stays "Agotado"
 `blocked_items` and `serve_without` is tappable with "Hoy sin: ..."; one in `blocked_items`
 alone is greyed; a draft saved before this change loads.
 Contract (new `servewithout.contract.test.ts`, with its own test dish, ingredient and
-`can_omit` recipe line made through the owner endpoints, and its own cleanup): short optional
+`can_omit` recipe line, all made as `manager` with `POST /menu/items` (`category_id`, `name`,
+`price_cents`), `POST /inventory` (`name`, `base_unit_key`, `stock_quantity`) and `POST
+/inventory/insumos-base` (`menu_item_id`, `inventory_item_id`, `quantity`, `can_omit`), removed
+afterwards with `DELETE /menu/items/:id` and `DELETE /inventory/:id`; file in
+`waiter/__contract__/`): short optional
 ingredient gives `422` with `can_serve_without` carrying `available`; resend with
 `serve_without` gives `201`, note "sin ...", `omitted_items` set, no stock movement for the
-omitted ingredient; a required short ingredient has no `can_serve_without`; `serve_without` for
+omitted ingredient (`GET /inventory/:id/movements`); a required short ingredient has no `can_serve_without`; `serve_without` for
 an in-stock ingredient gives `409 SERVE_WITHOUT_STALE`; `GET /inventory/stock-check` lists the
 dish in `blocked_items` and `serve_without`.
 
@@ -623,8 +645,8 @@ Target:
   cerrar."). If the amount is below the ticket total or above twice it, ask once to confirm
   ("El total de la app (X) es muy distinto al de la cuenta (Y). ¿Es correcto?"), as the web.
 - Body: the existing `{payment_type: 'EXTERNAL', ...}` plus `app_total_cents`. (The web also
-  sends `tendered_cents` and `tip_cents: 0`; the phone already closes without them and the server
-  accepts it, so keep today's body and add only the new field.)
+  sends `tendered_cents` and `tip_cents: 0`; the phone's `buildCloseBody` already sends `tip_cents: 0` and `expected_total_cents`, so keep
+  today's body and add only the new field.)
 - Errors: `422 INVALID_AMOUNT` (not above 0), `422 APP_TOTAL_DELIVERY_ONLY` (sent for a
   non-`EXTERNAL` payment: a bug if it happens).
 - Follows the "For Girish" note of the delivery-apps spec. Editing the app total later stays on
@@ -740,6 +762,11 @@ needs a loyalty server); covered by a fixture-based Jest test of the response sh
 6. **Servicing older servers.** The spec makes every new field optional. Please confirm which
    migration the bar server is on before 2c (061), 2b (062) and Part 4 (066) are shipped to
    phones; the contract tests need 066 or later.
+
+7. **6d makes mobile CI depend on web strings.** With `frontend/src/i18n/**` in the mobile
+   workflow paths, any web PR that adds a string fails mobile CI until someone runs `npm run
+   sync:i18n` in `mobile/`. That is a cost on your workflow. Alternative: skip the path filter and
+   accept that drift is caught on the next mobile PR. Your call; 6d ships either way.
 
 ## Left to the builder
 
